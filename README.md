@@ -2,6 +2,8 @@
 
 Hauslicht ist ein nativer iPhone-Prototyp zur Lichtsteuerung. Im Heimnetz verbindet sich die App direkt mit einer Philips Hue Bridge mit CLIP API v2. Die Oberfläche bietet Raumfilter, schnellen Szenenzugriff und eine kompakte Lampenübersicht. Mit Apple-Home-Zugriff zeigt und startet Hauslicht dort gespeicherte Szenen samt Geräteeinstellungen. Hue-Szenen, der Demomodus und die Lichtsteuerung über Home Assistant sind ebenfalls verfügbar.
 
+Die Navigation nutzt native SwiftUI-Komponenten und übernimmt unter iOS 26 oder neuer das Liquid-Glass-Erscheinungsbild des Systems. [Apples Leitfaden zu Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)
+
 ## Auf dem iPhone testen
 
 Du brauchst ein iPhone mit iOS 17 oder neuer, einen Mac oder Windows-PC und einen Apple Account. Ein kostenloser Apple Account genügt. GitHub Actions baut eine unsignierte IPA, die du vor der Installation mit deinem Apple Account signierst.
