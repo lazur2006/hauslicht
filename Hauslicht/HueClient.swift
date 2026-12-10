@@ -22,6 +22,32 @@ struct HueDevice: Identifiable, Equatable, Sendable {
     let kind: String?
 }
 
+struct HueColorPoint: Codable, Equatable, Sendable {
+    let x: Double
+    let y: Double
+
+    var isValid: Bool {
+        (0...1).contains(x) && (0...1).contains(y) && x + y > 0 && x + y <= 1.000_001
+    }
+}
+
+struct HueSceneTarget: Codable, Equatable, Sendable {
+    let lightID: String
+    let on: Bool?
+    let brightness: Double?
+    let colorTemperature: Int?
+    let xy: HueColorPoint?
+
+    var isValid: Bool {
+        UUID(uuidString: lightID) != nil
+            && (on != nil || brightness != nil || colorTemperature != nil || xy != nil)
+            && (brightness.map { (0...100).contains($0) } ?? true)
+            && (colorTemperature.map { (1...65_534).contains($0) } ?? true)
+            && (xy?.isValid ?? true)
+            && (colorTemperature == nil || xy == nil)
+    }
+}
+
 struct HueSnapshot: Sendable {
     let lights: [Light]
     let scenes: [HueScene]
@@ -53,11 +79,26 @@ struct HueClient: Sendable {
     }
 
     func setLight(id: String, on: Bool, brightness: Int?, at connection: HueConnection) async throws {
-        guard UUID(uuidString: id) != nil else { throw HueError.invalidResource }
         let dimming = brightness.flatMap { value in
-            on && value > 0 ? LightAction.Dimming(brightness: min(value, 100)) : nil
+            on && value > 0 ? LightAction.Dimming(brightness: Double(min(value, 100))) : nil
         }
-        let action = LightAction(on: .init(on: on), dimming: dimming)
+        let action = LightAction(on: .init(on: on), dimming: dimming, colorTemperature: nil, color: nil)
+        try await updateLight(id: id, with: action, at: connection)
+    }
+
+    func apply(_ target: HueSceneTarget, at connection: HueConnection) async throws {
+        guard target.isValid else { throw HueError.invalidSceneTarget }
+        let action = LightAction(
+            on: target.on.map { .init(on: $0) },
+            dimming: target.brightness.map { .init(brightness: $0) },
+            colorTemperature: target.colorTemperature.map { .init(mirek: $0) },
+            color: target.xy.map { .init(xy: $0) }
+        )
+        try await updateLight(id: target.lightID, with: action, at: connection)
+    }
+
+    private func updateLight(id: String, with action: LightAction, at connection: HueConnection) async throws {
+        guard UUID(uuidString: id) != nil else { throw HueError.invalidResource }
         let _: [ResourceReference] = try await clip(
             .put, at: connection, path: ["light", id], body: try JSONEncoder().encode(action)
         )
@@ -208,9 +249,18 @@ struct HueClient: Sendable {
 
     private struct LightAction: Encodable {
         struct Power: Encodable { let on: Bool }
-        struct Dimming: Encodable { let brightness: Int }
-        let on: Power
+        struct Dimming: Encodable { let brightness: Double }
+        struct ColorTemperature: Encodable { let mirek: Int }
+        struct Color: Encodable { let xy: HueColorPoint }
+        let on: Power?
         let dimming: Dimming?
+        let colorTemperature: ColorTemperature?
+        let color: Color?
+
+        enum CodingKeys: String, CodingKey {
+            case on, dimming, color
+            case colorTemperature = "color_temperature"
+        }
     }
 
     private struct SceneAction: Encodable {
@@ -234,6 +284,16 @@ private extension HueClient {
         struct Metadata: Decodable { let name: String? }
         struct Power: Decodable { let on: Bool }
         struct Dimming: Decodable { let brightness: Double? }
+        struct ColorTemperature: Decodable {
+            let mirek: Int?
+            let mirekValid: Bool?
+
+            enum CodingKeys: String, CodingKey {
+                case mirek
+                case mirekValid = "mirek_valid"
+            }
+        }
+        struct Color: Decodable { let xy: HueColorPoint? }
         struct ProductData: Decodable {
             let modelID: String?
             let productName: String?
@@ -253,8 +313,12 @@ private extension HueClient {
         let children: [ResourceReference]?
         let on: Power?
         let dimming: Dimming?
+        let colorTemperature: ColorTemperature?
+        let color: Color?
+        let legacyID: String?
         let productData: ProductData?
         let connectivityStatus: String?
+        let hardwareID: String?
 
         var name: String? {
             guard let name = metadata?.name?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -263,8 +327,11 @@ private extension HueClient {
         }
 
         enum CodingKeys: String, CodingKey {
-            case id, type, metadata, owner, group, services, children, on, dimming, status
+            case id, type, metadata, owner, group, services, children, on, dimming, color, status
+            case legacyID = "id_v1"
+            case colorTemperature = "color_temperature"
             case productData = "product_data"
+            case hardwareID = "mac_address"
         }
 
         init(from decoder: Decoder) throws {
@@ -279,17 +346,23 @@ private extension HueClient {
             children = type == "room" ? try values.decodeIfPresent([ResourceReference].self, forKey: .children) : nil
             on = type == "light" ? try values.decodeIfPresent(Power.self, forKey: .on) : nil
             dimming = type == "light" ? try values.decodeIfPresent(Dimming.self, forKey: .dimming) : nil
+            colorTemperature = type == "light"
+                ? try values.decodeIfPresent(ColorTemperature.self, forKey: .colorTemperature) : nil
+            color = type == "light" ? try values.decodeIfPresent(Color.self, forKey: .color) : nil
+            legacyID = type == "light" ? try values.decodeIfPresent(String.self, forKey: .legacyID) : nil
             productData = type == "device" ? try values.decodeIfPresent(ProductData.self, forKey: .productData) : nil
             connectivityStatus = type == "zigbee_connectivity"
                 ? try values.decodeIfPresent(String.self, forKey: .status) : nil
+            hardwareID = type == "zigbee_connectivity"
+                ? try values.decodeIfPresent(String.self, forKey: .hardwareID) : nil
         }
     }
 
     static func snapshot(from resources: [Resource]) -> HueSnapshot {
         let byID = Dictionary(resources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let connectivity = Dictionary(resources.compactMap { resource -> (String, String)? in
-            guard let owner = resource.owner?.rid, let status = resource.connectivityStatus else { return nil }
-            return (owner, status)
+        let connectivity = Dictionary(resources.compactMap { resource -> (String, Resource)? in
+            guard resource.type == "zigbee_connectivity", let owner = resource.owner?.rid else { return nil }
+            return (owner, resource)
         }, uniquingKeysWith: { first, _ in first })
         let lightResources = resources.filter { $0.type == "light" }
         let lightOwners = Set(lightResources.compactMap(\.owner?.rid))
@@ -304,12 +377,22 @@ private extension HueClient {
         let lights = lightResources.map { resource in
             let device = resource.owner.flatMap { byID[$0.rid] }
             let roomName = resource.owner.flatMap { roomNamesByDevice[$0.rid] }
-            let status = resource.owner.flatMap { connectivity[$0.rid] }
-            let brightness = resource.dimming?.brightness.map { Int(min(100, max(0, $0)).rounded()) }
+            let zigbee = resource.owner.flatMap { connectivity[$0.rid] }
+            let status = zigbee?.connectivityStatus
+            let rawBrightness = resource.dimming?.brightness
+            let brightness = rawBrightness.map { Int(min(100, max(0, $0)).rounded()) }
+            let temperature = resource.colorTemperature.flatMap { state -> Int? in
+                guard state.mirekValid != false, let mirek = state.mirek, (1...65_534).contains(mirek) else { return nil }
+                return mirek
+            }
+            let xy = resource.color?.xy
             let available = resource.on != nil && status != "disconnected" && status != "connectivity_issue"
             return Light(id: resource.id, name: device?.name ?? resource.name ?? "Hue-Lampe", roomName: roomName,
                          isOn: resource.on?.on ?? false, brightnessPercent: brightness,
-                         isAvailable: available, supportsDimming: resource.dimming != nil)
+                         isAvailable: available, supportsDimming: resource.dimming != nil,
+                         hueLegacyID: resource.legacyID, hueHardwareID: zigbee?.hardwareID, modelID: device?.productData?.modelID,
+                         colorTemperature: temperature, xy: temperature == nil && xy?.isValid == true ? xy : nil,
+                         hueBrightness: rawBrightness)
         }.sorted { namesInOrder($0.name, $0.id, $1.name, $1.id) }
 
         let scenes = resources.filter { $0.type == "scene" || $0.type == "smart_scene" }.map { resource in
@@ -410,6 +493,7 @@ private final class BridgeDelegate: NSObject, URLSessionTaskDelegate, @unchecked
 private enum HueError: LocalizedError {
     case invalidAddress, linkButtonRequired, pairingRejected, certificateMismatch, unreachable
     case authorization, unsupportedBridge, requestRejected, invalidResponse, invalidResource
+    case invalidSceneTarget
 
     var errorDescription: String? {
         switch self {
@@ -433,6 +517,8 @@ private enum HueError: LocalizedError {
             return "Die Hue Bridge hat eine unerwartete Antwort gesendet."
         case .invalidResource:
             return "Das Gerät oder die Szene ist nicht mehr verfügbar. Lade die Liste neu."
+        case .invalidSceneTarget:
+            return "Die Szene enthält ungültige Einstellungen für eine Lampe."
         }
     }
 }

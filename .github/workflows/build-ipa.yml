@@ -51,6 +51,11 @@ jobs:
           test -x "$app/Hauslicht"
           lipo "$app/Hauslicht" -verify_arch arm64
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = de.hauslicht.prototype
+          if otool -L "$app/Hauslicht" | grep -q '/HomeKit.framework/' ||
+             plutil -extract NSHomeKitUsageDescription raw "$app/Info.plist" >/dev/null 2>&1; then
+            echo "Hauslicht uses the direct Hue connection and must not link HomeKit." >&2
+            exit 1
+          fi
 
           mkdir -p "$staging/Payload"
           ditto "$app" "$staging/Payload/Hauslicht.app"

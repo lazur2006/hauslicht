@@ -4,6 +4,10 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Hauslicht</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
@@ -41,9 +45,7 @@
 	<array>
 		<string>_hue._tcp</string>
 	</array>
-	<key>NSHomeKitUsageDescription</key>
-	<string>Hauslicht lädt deine Szenen und die gespeicherten Geräteeinstellungen aus Apple Home und kann die Szenen auf deinen Wunsch starten.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Hauslicht benötigt Zugriff auf dein lokales Netzwerk, um deine Hue Bridge oder Home Assistant zu verbinden.</string>
+	<string>Hauslicht benötigt Zugriff auf dein lokales Netzwerk, um deine Hue Bridge zu finden und deine Geräte zu steuern.</string>
 </dict>
 </plist>

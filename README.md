@@ -1,6 +1,6 @@
 # Hauslicht
 
-Hauslicht ist ein nativer iPhone-Prototyp zur Lichtsteuerung. Im Heimnetz verbindet sich die App direkt mit einer Philips Hue Bridge mit CLIP API v2. Die Oberfläche bietet Raumfilter, schnellen Szenenzugriff und eine kompakte Lampenübersicht. Mit Apple-Home-Zugriff zeigt und startet Hauslicht dort gespeicherte Szenen samt Geräteeinstellungen. Hue-Szenen, der Demomodus und die Lichtsteuerung über Home Assistant sind ebenfalls verfügbar.
+Hauslicht ist eine native iPhone-App zur Lichtsteuerung. Sie verbindet sich im Heimnetz über HTTPS direkt mit einer Philips Hue Bridge mit CLIP API v2. Die Oberfläche bietet Raumfilter, Szenenfavoriten und eine kompakte Lampenübersicht. Eigene Szenen speichert Hauslicht auf dem iPhone und sendet ihre Geräteeinstellungen beim Start direkt an die Bridge.
 
 Die Navigation nutzt native SwiftUI-Komponenten und übernimmt unter iOS 26 oder neuer das Liquid-Glass-Erscheinungsbild des Systems. [Apples Leitfaden zu Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)
 
@@ -20,30 +20,14 @@ Mit dem kostenlosen Apple Account ist die Signatur sieben Tage gültig. Danach k
 
 Öffne `Hauslicht.xcodeproj` in einer Xcode-Version, die dein iPhone unterstützt. Melde dich in **Xcode → Settings → Apple Accounts** an. Wähle im Target **Hauslicht** unter **Signing & Capabilities** dein **Personal Team** und aktiviere **Automatically manage signing**. Falls die Bundle-ID schon vergeben ist, ersetze sie durch eine eigene. Verbinde dein iPhone, wähle es in Xcode als Ziel, aktiviere bei Bedarf den Entwicklermodus und drücke **⌘R**. [Apple zur Geräteinstallation](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
 
-## Szenen aus Apple Home
-
-Für Apple Home muss das Signierprofil der installierten App die HomeKit-Berechtigung enthalten. Xcode richtet dafür unter **Signing & Capabilities** die HomeKit-Fähigkeit ein. Die unsignierte IPA aus GitHub Actions erhält ihre Berechtigungen bei der Installation aus dem verwendeten Signierprofil. [Apple zur HomeKit-Berechtigung](https://developer.apple.com/documentation/xcode/configuring-homekit-access)
-
-1. Tippe in Hauslicht auf **Apple Home verbinden** und erlaube den Zugriff bei der iOS-Abfrage.
-2. Unter **Szenen** erscheinen die in Apple Home gespeicherten Originale. **Details** zeigt die gespeicherten Zielwerte, etwa Schaltzustand, Helligkeit und Farbe, soweit HomeKit sie bereitstellt.
-3. Beim Starten einer Apple-Home-Szene führt HomeKit die gespeicherte Originalszene aus. Unter **Alle Szenen** kannst du nach Namen suchen und die Quelle auswählen.
-
 ## Hue Bridge direkt verbinden
 
-1. Verbinde das iPhone mit dem WLAN, in dem deine Hue Bridge erreichbar ist. Öffne in Hauslicht **Geräte verbinden → Hue Bridge → Bridge suchen**. Erlaube den Zugriff aufs lokale Netzwerk, wenn iOS danach fragt.
+1. Verbinde das iPhone mit dem WLAN, in dem deine Hue Bridge erreichbar ist. Öffne in Hauslicht **Geräte verbinden → Bridge suchen**. Erlaube den Zugriff aufs lokale Netzwerk, wenn iOS danach fragt.
 2. Sobald die Adresse erscheint, drücke die große Taste auf der Hue Bridge und tippe in Hauslicht auf **Bridge koppeln**. Wenn die Suche keine Bridge findet, gib ihre lokale IP-Adresse aus der Hue-App oder deinem Router ein.
-3. Öffne **Lampen** zum Schalten oder Dimmen, **Szenen** für die gespeicherten Raum- und Zonenszenen und **Zubehör** für weitere Geräte der Bridge. Ziehe die Ansicht nach unten, um den Stand neu zu laden.
+3. Öffne **Licht** zum Schalten oder Dimmen, **Szenen** für deine eigenen Szenen und die Vorgaben der Bridge und **Zubehör** für weitere Geräte. Ziehe die Ansicht nach unten, um den Stand neu zu laden.
 
 Hauslicht speichert den Zugriffs­schlüssel und den Fingerabdruck des bei der Kopplung gesehenen Bridge-Zertifikats im iOS-Schlüsselbund. Wenn die Bridge nach einem Zertifikatswechsel eine erneute Kopplung verlangt, überprüfe ihre Adresse und wiederhole Schritt 2.
 
-## Lampen über Home Assistant steuern
+## Eigene Szenen
 
-1. Öffne Home Assistant auf dem Raspberry Pi. Falls es dort noch nicht läuft, folge der [Installationsanleitung für Raspberry Pi](https://www.home-assistant.io/installation/raspberrypi/).
-2. Füge in Home Assistant unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** die Integration **Philips Hue** hinzu. Folge den Anweisungen zum Koppeln der Bridge und prüfe, ob sich eine Lampe bereits in Home Assistant schalten lässt. [Philips Hue in Home Assistant](https://www.home-assistant.io/integrations/hue/)
-3. Erstelle in Home Assistant unter **Benutzerprofil → Sicherheit → Langlebige Zugriffstoken** ein Token mit dem Namen `Hauslicht`. Kopiere es direkt, da Home Assistant den Wert nur beim Erstellen anzeigt. [Home-Assistant-Dokumentation zur Anmeldung](https://www.home-assistant.io/docs/authentication/)
-4. Verbinde das iPhone mit demselben Heimnetz wie den Raspberry Pi. Öffne in Hauslicht die Verbindungseinstellungen. Gib die Basis-URL von Home Assistant ein, beispielsweise `http://homeassistant.local:8123`, und füge das Token ein. Erlaube Hauslicht den Zugriff auf das lokale Netzwerk, wenn iOS danach fragt.
-5. Schalte eine Lampe ein oder aus. Bei dimmbaren Lampen kannst du zusätzlich die Helligkeit ändern.
-
-Hauslicht speichert die Verbindungsdaten nach erfolgreicher Anmeldung im iOS-Schlüsselbund. Verwende für HTTP das eigene vertrauenswürdige Heimnetz, da HTTP das Token unverschlüsselt überträgt. Bei eingerichtetem HTTPS gib direkt die HTTPS-Adresse mit gültigem Zertifikat ein.
-
-Wenn die Verbindung fehlschlägt, prüfe zuerst, ob sich die angegebene Adresse auf dem iPhone in Safari öffnen lässt. Verwende in Hauslicht die endgültige Adresse, die Safari nach eventuellen Weiterleitungen anzeigt. Prüfe danach unter **Einstellungen → Datenschutz & Sicherheit → Lokales Netzwerk**, ob Hauslicht Zugriff hat.
+Über **Szenen** kannst du die aktuellen Einstellungen ausgewählter Hue-Lampen als eigene Szene speichern oder Szenen als JSON importieren. Tippe auf den Szenennamen, um die gespeicherten Zielwerte zu sehen. Mit dem Wiedergabesymbol startest du die Szene im Heimnetz über die Hue Bridge.

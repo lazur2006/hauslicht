@@ -10,73 +10,57 @@ struct Light: Identifiable, Equatable, Sendable {
     var brightnessPercent: Int?
     let isAvailable: Bool
     let supportsDimming: Bool
+    var hueLegacyID: String? = nil
+    var hueHardwareID: String? = nil
+    var modelID: String? = nil
+    var colorTemperature: Int? = nil
+    var xy: HueColorPoint? = nil
+    var hueBrightness: Double? = nil
+}
+
+struct OwnScene: Codable, Identifiable, Equatable, Sendable {
+    let id: UUID
+    let name: String
+    let targets: [HueSceneTarget]
 }
 
 @MainActor
 final class LightStore: ObservableObject {
-    enum Mode: String, Hashable {
+    enum Mode: Hashable {
         case demo
-        case connected
         case hueBridge
     }
 
     @Published private(set) var lights = LightStore.demoLights
     @Published private(set) var scenes: [HueScene] = []
     @Published private(set) var devices: [HueDevice] = []
-    @Published private(set) var homeScenes: [AppleHomeScene] = []
-    @Published private(set) var appleHomeAccess: AppleHomeAccess = .notRequested
+    @Published private(set) var ownScenes: [OwnScene] = []
     @Published private(set) var mode: Mode = .demo
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var pendingIDs: Set<Light.ID> = []
-    @Published private(set) var recallingSceneID: HueScene.ID?
+    @Published private(set) var recallingSceneID: String?
 
-    private let homeAssistantClient = HomeAssistantClient()
     private let hueClient = HueClient()
-    private let appleHome = AppleHomeScenes()
-    private var connection: Backend?
+    private var connection: HueConnection?
     private var connectionID = UUID()
-    private static let preferredModeKey = "connection-mode"
-    private static let appleHomeRequestedKey = "apple-home-requested"
 
-    var connectionURL: String? {
-        switch connection {
-        case let .homeAssistant(saved): saved.url.absoluteString
-        case let .hueBridge(saved): saved.host
-        case nil: nil
-        }
-    }
+    var connectionURL: String? { connection?.host }
 
-    private var canFetch: Bool {
+    private var isIdle: Bool {
         !isLoading && pendingIDs.isEmpty && recallingSceneID == nil
     }
 
     init() {
-        let preference = UserDefaults.standard.string(forKey: Self.preferredModeKey).flatMap(Mode.init(rawValue:))
-        switch preference {
-        case .hueBridge:
-            if let saved = ConnectionKeychain.load(HueConnection.self, for: .hueBridge) {
-                connection = .hueBridge(saved)
-                mode = .hueBridge
-            }
-        case .connected, nil:
-            if let saved = ConnectionKeychain.load(HomeAssistantConnection.self, for: .homeAssistant),
-               let validated = try? HomeAssistantConnection(urlText: saved.url.absoluteString, tokenText: saved.token) {
-                connection = .homeAssistant(validated)
-                mode = .connected
-            }
-        case .demo:
-            break
-        }
-        if connection != nil {
+        if let saved = HueConnectionKeychain.load() {
+            connection = saved
+            mode = .hueBridge
             lights = []
         }
-        appleHome.onChange = { [weak self] access, scenes in
-            self?.appleHomeAccess = access
-            self?.homeScenes = scenes
-        }
-        if UserDefaults.standard.bool(forKey: Self.appleHomeRequestedKey) {
-            appleHome.start()
+        do {
+            ownScenes = try OwnSceneArchive.load()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -85,60 +69,23 @@ final class LightStore: ObservableObject {
     }
 
     func reload() async {
-        appleHome.refresh()
-        guard let connection, canFetch else { return }
+        guard let connection, isIdle else { return }
         let currentID = connectionID
         isLoading = true
         clearError()
         defer { finishLoading(for: currentID) }
 
         do {
-            switch connection {
-            case let .homeAssistant(saved):
-                let fetchedLights = try await homeAssistantClient.lights(from: saved)
-                guard connectionID == currentID, !Task.isCancelled else { return }
-                lights = fetchedLights
-            case let .hueBridge(saved):
-                let snapshot = try await hueClient.snapshot(from: saved)
-                guard connectionID == currentID, !Task.isCancelled else { return }
-                apply(snapshot)
-            }
+            let snapshot = try await hueClient.snapshot(from: connection)
+            guard connectionID == currentID, !Task.isCancelled else { return }
+            apply(snapshot)
         } catch {
-            show(error, for: currentID, backend: mode)
-        }
-    }
-
-    func connectAppleHome() {
-        UserDefaults.standard.set(true, forKey: Self.appleHomeRequestedKey)
-        appleHome.start()
-    }
-
-    func connect(url: String, token: String) async -> Bool {
-        guard canFetch else { return false }
-        let currentID = connectionID
-        isLoading = true
-        clearError()
-        defer { finishLoading(for: currentID) }
-
-        do {
-            let candidate = try HomeAssistantConnection(urlText: url, tokenText: token)
-            let fetchedLights = try await homeAssistantClient.lights(from: candidate)
-            guard connectionID == currentID, !Task.isCancelled else { return false }
-            try ConnectionKeychain.save(candidate, for: .homeAssistant)
-            connection = .homeAssistant(candidate)
-            lights = fetchedLights
-            scenes = []
-            devices = []
-            setMode(.connected)
-            return true
-        } catch {
-            show(error, for: currentID, backend: .connected)
-            return false
+            show(error, for: currentID)
         }
     }
 
     func connectToHue(host: String) async -> Bool {
-        guard canFetch else { return false }
+        guard isIdle else { return false }
         let currentID = connectionID
         isLoading = true
         clearError()
@@ -148,77 +95,144 @@ final class LightStore: ObservableObject {
             let candidate = try await hueClient.pair(host: host)
             let snapshot = try await hueClient.snapshot(from: candidate)
             guard connectionID == currentID, !Task.isCancelled else { return false }
-            try ConnectionKeychain.save(candidate, for: .hueBridge)
-            connection = .hueBridge(candidate)
+            try HueConnectionKeychain.save(candidate)
+            connection = candidate
             apply(snapshot)
-            setMode(.hueBridge)
+            mode = .hueBridge
             return true
         } catch {
-            show(error, for: currentID, backend: .hueBridge)
+            show(error, for: currentID)
             return false
         }
     }
 
     func disconnect() {
-        guard let connection else { return }
+        guard connection != nil, isIdle else { return }
         do {
-            switch connection {
-            case .homeAssistant: try ConnectionKeychain.delete(.homeAssistant)
-            case .hueBridge: try ConnectionKeychain.delete(.hueBridge)
-            }
+            try HueConnectionKeychain.delete()
             connectionID = UUID()
-            self.connection = nil
+            connection = nil
             lights = Self.demoLights
             scenes = []
             devices = []
-            pendingIDs = []
-            recallingSceneID = nil
-            isLoading = false
-            setMode(.demo)
+            mode = .demo
             clearError()
         } catch {
-            show(error, for: connectionID, backend: mode)
+            show(error, for: connectionID)
         }
     }
 
     func recall(_ scene: HueScene) async {
-        guard case let .hueBridge(saved) = connection, canFetch,
-              scenes.contains(where: { $0.id == scene.id }) else { return }
+        guard let connection, isIdle,
+              let selected = scenes.first(where: { $0.id == scene.id }) else { return }
         let currentID = connectionID
-        recallingSceneID = scene.id
+        recallingSceneID = selected.id
         clearError()
-        defer {
-            if connectionID == currentID { recallingSceneID = nil }
-        }
+        defer { finishRecalling(for: currentID) }
 
         do {
-            try await hueClient.recallScene(id: scene.id, isSmart: scene.isSmart, at: saved)
-            let snapshot = try await hueClient.snapshot(from: saved)
+            try await hueClient.recallScene(id: selected.id, isSmart: selected.isSmart, at: connection)
+            let snapshot = try await hueClient.snapshot(from: connection)
             guard connectionID == currentID, !Task.isCancelled else { return }
             apply(snapshot)
         } catch {
-            show(error, for: currentID, backend: .hueBridge)
+            show(error, for: currentID)
         }
     }
 
-    func recall(_ scene: AppleHomeScene) async {
-        guard canFetch, appleHomeAccess == .authorized,
-              homeScenes.contains(where: { $0.id == scene.id }) else { return }
+    func importOwnScenes(_ data: Data) throws {
+        let imported = try OwnSceneArchive.decode(data)
+        let updated = Dictionary((ownScenes + imported).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        try saveOwnScenes(Array(updated.values))
+    }
+
+    func captureScene(name: String, lightIDs: Set<Light.ID>) async throws {
+        guard let connection else { throw OwnSceneError.bridgeRequired }
+        guard isIdle else { throw OwnSceneError.busy }
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw OwnSceneError.nameRequired }
+        guard !lightIDs.isEmpty else { throw OwnSceneError.noTargets }
+
         let currentID = connectionID
-        recallingSceneID = scene.id
-        clearError()
-        defer {
-            if connectionID == currentID && recallingSceneID == scene.id { recallingSceneID = nil }
+        isLoading = true
+        defer { finishLoading(for: currentID) }
+        let snapshot = try await hueClient.snapshot(from: connection)
+        try Task.checkCancellation()
+        guard connectionID == currentID else { throw OwnSceneError.bridgeRequired }
+
+        apply(snapshot)
+        let selected = try resolveLights(lightIDs.sorted(), in: snapshot.lights)
+        let targets = selected.map { light in
+            HueSceneTarget(
+                lightID: light.id,
+                on: light.isOn,
+                brightness: light.isOn ? light.hueBrightness : nil,
+                colorTemperature: light.isOn ? light.colorTemperature : nil,
+                xy: light.isOn ? light.xy : nil
+            )
         }
+        let scene = OwnScene(id: UUID(), name: name, targets: targets)
+        try saveOwnScenes(ownScenes + [scene])
+    }
+
+    func deleteOwnScene(_ scene: OwnScene) throws {
+        guard recallingSceneID != scene.id.uuidString else { throw OwnSceneError.busy }
+        try saveOwnScenes(ownScenes.filter { $0.id != scene.id })
+    }
+
+    func recall(_ scene: OwnScene) async {
+        guard let connection, isIdle,
+              let selected = ownScenes.first(where: { $0.id == scene.id }) else { return }
+        let currentID = connectionID
+        recallingSceneID = selected.id.uuidString
+        clearError()
+        defer { finishRecalling(for: currentID) }
 
         do {
-            try await appleHome.recall(scene.id)
+            let snapshot = try await hueClient.snapshot(from: connection)
             guard connectionID == currentID, !Task.isCancelled else { return }
-            recallingSceneID = nil
-            await reload()
+            apply(snapshot)
+            let resolved = try resolveLights(selected.targets.map(\.lightID), in: snapshot.lights)
+            let unsupported = zip(selected.targets, resolved).compactMap { target, light in
+                target.brightness != nil && !light.supportsDimming ? light.name : nil
+            }
+            guard unsupported.isEmpty else { throw OwnSceneError.cannotDim(unsupported) }
+
+            var failed: [String] = []
+            for (index, (target, light)) in zip(selected.targets, resolved).enumerated() {
+                if index > 0 {
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+                try Task.checkCancellation()
+                let resolvedTarget = HueSceneTarget(
+                    lightID: light.id, on: target.on, brightness: target.brightness,
+                    colorTemperature: target.colorTemperature, xy: target.xy
+                )
+                do {
+                    try await hueClient.apply(resolvedTarget, at: connection)
+                } catch {
+                    try Task.checkCancellation()
+                    failed.append(light.name)
+                }
+            }
+
+            var didRefresh = false
+            do {
+                let updated = try await hueClient.snapshot(from: connection)
+                guard connectionID == currentID, !Task.isCancelled else { return }
+                apply(updated)
+                didRefresh = true
+            } catch {
+                try Task.checkCancellation()
+            }
+            if !failed.isEmpty {
+                throw OwnSceneError.activationFailed(failed, total: selected.targets.count)
+            }
+            if !didRefresh {
+                throw OwnSceneError.refreshAfterActivation
+            }
         } catch {
-            guard connectionID == currentID, !Task.isCancelled else { return }
-            errorMessage = "Apple Home konnte die Szene nicht ausführen. \(error.localizedDescription)"
+            show(error, for: currentID)
         }
     }
 
@@ -250,21 +264,36 @@ final class LightStore: ObservableObject {
             }
         }
         do {
-            switch connection {
-            case let .homeAssistant(saved):
-                let updated = try await homeAssistantClient.setLight(id: id, on: on, brightness: brightness, at: saved)
-                guard connectionID == currentID, !Task.isCancelled,
-                      let currentIndex = lights.firstIndex(where: { $0.id == id }) else { return }
-                lights[currentIndex] = updated
-            case let .hueBridge(saved):
-                try await hueClient.setLight(id: id, on: on, brightness: brightness, at: saved)
-                guard connectionID == currentID, !Task.isCancelled,
-                      let currentIndex = lights.firstIndex(where: { $0.id == id }) else { return }
-                applyPower(at: currentIndex, on: on, brightness: brightness)
-            }
+            try await hueClient.setLight(id: id, on: on, brightness: brightness, at: connection)
+            guard connectionID == currentID, !Task.isCancelled,
+                  let currentIndex = lights.firstIndex(where: { $0.id == id }) else { return }
+            applyPower(at: currentIndex, on: on, brightness: brightness)
         } catch {
-            show(error, for: currentID, backend: mode)
+            show(error, for: currentID)
         }
+    }
+
+    private func resolveLights(_ ids: [Light.ID], in availableLights: [Light]) throws -> [Light] {
+        let byID = Dictionary(
+            availableLights.map { ($0.id.lowercased(), $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let found = ids.compactMap { byID[$0.lowercased()] }
+        let missingCount = ids.count - found.count
+        let unreachable = found.filter { !$0.isAvailable }.map(\.name)
+        guard missingCount == 0 && unreachable.isEmpty else {
+            throw OwnSceneError.unavailableTargets(missing: missingCount, unreachable: unreachable)
+        }
+        return found
+    }
+
+    private func saveOwnScenes(_ scenes: [OwnScene]) throws {
+        let ordered = scenes.sorted { first, second in
+            let comparison = first.name.localizedStandardCompare(second.name)
+            return comparison == .orderedSame ? first.id.uuidString < second.id.uuidString : comparison == .orderedAscending
+        }
+        try OwnSceneArchive.save(ordered)
+        ownScenes = ordered
     }
 
     private func apply(_ snapshot: HueSnapshot) {
@@ -277,45 +306,22 @@ final class LightStore: ObservableObject {
         lights[index].isOn = on
         if let brightness, on {
             lights[index].brightnessPercent = brightness
+            lights[index].hueBrightness = Double(brightness)
         }
-    }
-
-    private func setMode(_ mode: Mode) {
-        self.mode = mode
-        UserDefaults.standard.set(mode.rawValue, forKey: Self.preferredModeKey)
     }
 
     private func finishLoading(for id: UUID) {
         if connectionID == id { isLoading = false }
     }
 
-    private func show(_ error: Error, for id: UUID, backend: Mode) {
-        guard connectionID == id, !Task.isCancelled else { return }
-        let server = backend == .hueBridge ? "Die Hue Bridge" : "Home Assistant"
-        if let network = error as? URLError {
-            switch network.code {
-            case .cancelled:
-                return
-            case .timedOut:
-                errorMessage = "\(server) antwortet nicht. Prüfe die Adresse und das WLAN."
-            case .appTransportSecurityRequiresSecureConnection:
-                errorMessage = "iOS blockiert diese HTTP-Verbindung. Verwende eine lokale Adresse oder HTTPS."
-            case .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
-                 .serverCertificateNotYetValid, .secureConnectionFailed:
-                errorMessage = "Die HTTPS-Verbindung konnte nicht geprüft werden. Prüfe das Serverzertifikat."
-            default:
-                errorMessage = "\(server) ist nicht erreichbar. Prüfe das WLAN und erlaube den Zugriff aufs lokale Netzwerk in den iPhone-Einstellungen."
-            }
-        } else if let message = (error as? LocalizedError)?.errorDescription {
-            errorMessage = message
-        } else {
-            errorMessage = "\(server) hat eine unerwartete Antwort gesendet. Prüfe die Serveradresse."
-        }
+    private func finishRecalling(for id: UUID) {
+        if connectionID == id { recallingSceneID = nil }
     }
 
-    private enum Backend {
-        case homeAssistant(HomeAssistantConnection)
-        case hueBridge(HueConnection)
+    private func show(_ error: Error, for id: UUID) {
+        guard connectionID == id, !Task.isCancelled, !(error is CancellationError) else { return }
+        errorMessage = (error as? LocalizedError)?.errorDescription
+            ?? "Die Hue Bridge hat eine unerwartete Antwort gesendet. Prüfe die Bridge-Adresse."
     }
 
     private static let demoLights = [
@@ -330,223 +336,132 @@ final class LightStore: ObservableObject {
     ]
 }
 
-private struct HomeAssistantConnection: Codable, Sendable {
-    let url: URL
-    let token: String
-
-    init(urlText: String, tokenText: String) throws {
-        let input = urlText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parts = URLComponents(string: input),
-              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = parts.host, !host.isEmpty,
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-              parts.port.map({ (1...65535).contains($0) }) ?? true,
-              let url = parts.url else {
-            throw LightServiceError.invalidAddress
+private enum OwnSceneArchive {
+    static func decode(_ data: Data) throws -> [OwnScene] {
+        guard let scenes = try? JSONDecoder().decode([OwnScene].self, from: data),
+              Set(scenes.map(\.id)).count == scenes.count,
+              scenes.allSatisfy(isValid) else {
+            throw OwnSceneError.invalidArchive
         }
-        if scheme == "http", !Self.isLocalHTTPHost(host) {
-            throw LightServiceError.insecureAddress
-        }
-        let token = tokenText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty, token.utf8.allSatisfy({ (33...126).contains($0) }) else {
-            throw LightServiceError.invalidToken
-        }
-        self.url = url
-        self.token = token
+        return scenes
     }
 
-    private static func isLocalHTTPHost(_ host: String) -> Bool {
-        let name = host.lowercased()
-        if ["127.0.0.1", "::1", "[::1]"].contains(name) { return true }
-        if name.hasSuffix(".local") { return true }
-        if !name.contains("."), let first = name.utf8.first, (97...122).contains(first) {
-            return name.utf8.allSatisfy { (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }
-        }
-
-        let octets = name.split(separator: ".", omittingEmptySubsequences: false)
-        guard octets.count == 4 else { return false }
-        let numbers = octets.compactMap { octet -> UInt8? in
-            guard let value = UInt8(octet), String(value) == octet else { return nil }
-            return value
-        }
-        guard numbers.count == 4 else { return false }
-        return numbers[0] == 10
-            || (numbers[0] == 172 && (16...31).contains(numbers[1]))
-            || (numbers[0] == 192 && numbers[1] == 168)
-    }
-}
-
-private struct HomeAssistantClient: Sendable {
-    private let session: URLSession
-
-    init() {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 8
-        configuration.timeoutIntervalForResource = 15
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpShouldSetCookies = false
-        configuration.urlCredentialStorage = nil
-        session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
-    }
-
-    func lights(from connection: HomeAssistantConnection) async throws -> [Light] {
-        let data = try await request(["api", "states"], at: connection)
-        let states = try JSONDecoder().decode([EntityState].self, from: data)
-        return states.filter { $0.id.hasPrefix("light.") }
-            .map(\.light)
-            .sorted { lhs, rhs in
-                let comparison = lhs.name.localizedStandardCompare(rhs.name)
-                return comparison == .orderedSame ? lhs.id < rhs.id : comparison == .orderedAscending
-            }
-    }
-
-    func setLight(id: String, on: Bool, brightness: Int?, at connection: HomeAssistantConnection) async throws -> Light {
-        let action = on ? "turn_on" : "turn_off"
-        let body = try JSONEncoder().encode(LightAction(id: id, brightness: on ? brightness : nil))
-        let response = try await request(["api", "services", "light", action], at: connection, body: body)
-        let changed = try JSONDecoder().decode([EntityState].self, from: response)
-        if let state = changed.last(where: { $0.id == id }) { return state.light }
-
-        let data = try await request(["api", "states", id], at: connection)
-        let state = try JSONDecoder().decode(EntityState.self, from: data)
-        guard state.id == id else { throw LightServiceError.invalidResponse }
-        return state.light
-    }
-
-    private func request(_ path: [String], at connection: HomeAssistantConnection, body: Data? = nil) async throws -> Data {
-        let url = path.reduce(connection.url) { $0.appendingPathComponent($1) }
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(connection.token)", forHTTPHeaderField: "Authorization")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if let body {
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = body
-        }
-        let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse else { throw LightServiceError.invalidResponse }
-        switch response.statusCode {
-        case 200...299: return data
-        case 300...399: throw LightServiceError.redirect
-        case 401, 403: throw LightServiceError.unauthorized
-        default: throw LightServiceError.httpStatus(response.statusCode)
+    static func load() throws -> [OwnScene] {
+        do {
+            let data = try Data(contentsOf: url())
+            return try decode(data)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        } catch {
+            throw OwnSceneError.storage
         }
     }
 
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-            completionHandler(nil)
+    static func save(_ scenes: [OwnScene]) throws {
+        guard scenes.allSatisfy(isValid) else { throw OwnSceneError.invalidArchive }
+        do {
+            let location = try url()
+            try FileManager.default.createDirectory(at: location.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONEncoder().encode(scenes)
+            try data.write(to: location, options: [.atomic, .completeFileProtection])
+        } catch {
+            throw OwnSceneError.storage
         }
     }
 
-    private struct LightAction: Encodable {
-        let id: String
-        let brightness: Int?
-
-        enum CodingKeys: String, CodingKey {
-            case id = "entity_id"
-            case brightness = "brightness_pct"
-        }
+    private static func isValid(_ scene: OwnScene) -> Bool {
+        !scene.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !scene.targets.isEmpty
+            && Set(scene.targets.map { $0.lightID.lowercased() }).count == scene.targets.count
+            && scene.targets.allSatisfy(\.isValid)
     }
 
-    private struct EntityState: Decodable {
-        let id: String
-        let state: String
-        let attributes: Attributes?
-
-        enum CodingKeys: String, CodingKey {
-            case id = "entity_id"
-            case state, attributes
+    private static func url() throws -> URL {
+        guard let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
+            throw OwnSceneError.storage
         }
-
-        var light: Light {
-            let name = attributes?.name?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallback = id.dropFirst("light.".count).replacingOccurrences(of: "_", with: " ")
-            let level = attributes?.brightness.map { Int((Double(min(255, max(0, $0))) / 255 * 100).rounded()) }
-            let dimmable = level != nil || attributes?.colorModes?.contains { $0 != "onoff" && $0 != "unknown" } == true
-            return Light(id: id, name: name.flatMap { $0.isEmpty ? nil : $0 } ?? fallback, isOn: state == "on",
-                         brightnessPercent: level, isAvailable: state == "on" || state == "off", supportsDimming: dimmable)
-        }
-
-        struct Attributes: Decodable {
-            let name: String?
-            let brightness: Int?
-            let colorModes: [String]?
-
-            enum CodingKeys: String, CodingKey {
-                case name = "friendly_name"
-                case brightness
-                case colorModes = "supported_color_modes"
-            }
-
-            init(from decoder: Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                name = try? container.decode(String.self, forKey: .name)
-                brightness = try? container.decode(Int.self, forKey: .brightness)
-                colorModes = try? container.decode([String].self, forKey: .colorModes)
-            }
-        }
+        return directory.appendingPathComponent("Hauslicht", isDirectory: true)
+            .appendingPathComponent("own-scenes.json")
     }
 }
 
-private enum ConnectionKeychain {
-    enum Account: String {
-        case homeAssistant = "home-assistant"
-        case hueBridge = "hue-bridge"
-    }
-
-    private static func query(for account: Account) -> [String: Any] {
+private enum HueConnectionKeychain {
+    private static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: Bundle.main.bundleIdentifier ?? "Hauslicht",
-         kSecAttrAccount as String: account.rawValue]
+         kSecAttrAccount as String: "hue-bridge"]
     }
 
-    static func load<Connection: Decodable>(_ type: Connection.Type, for account: Account) -> Connection? {
-        var lookup = query(for: account)
+    static func load() -> HueConnection? {
+        var lookup = query
         lookup[kSecReturnData as String] = true
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(type, from: data)
+        return try? JSONDecoder().decode(HueConnection.self, from: data)
     }
 
-    static func save<Connection: Encodable>(_ connection: Connection, for account: Account) throws {
+    static func save(_ connection: HueConnection) throws {
         let data = try JSONEncoder().encode(connection)
         let update = [kSecValueData as String: data]
-        let lookup = query(for: account)
-        let status = SecItemUpdate(lookup as CFDictionary, update as CFDictionary)
+        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
-            var newItem = lookup
+            var newItem = query
             newItem[kSecValueData as String] = data
             newItem[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            guard SecItemAdd(newItem as CFDictionary, nil) == errSecSuccess else { throw LightServiceError.keychain }
+            guard SecItemAdd(newItem as CFDictionary, nil) == errSecSuccess else { throw OwnSceneError.keychain }
         } else if status != errSecSuccess {
-            throw LightServiceError.keychain
+            throw OwnSceneError.keychain
         }
     }
 
-    static func delete(_ account: Account) throws {
-        let status = SecItemDelete(query(for: account) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw LightServiceError.keychain }
+    static func delete() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw OwnSceneError.keychain }
     }
 }
 
-private enum LightServiceError: LocalizedError {
-    case invalidAddress, insecureAddress, invalidToken, unauthorized, redirect, invalidResponse, keychain
-    case httpStatus(Int)
+private enum OwnSceneError: LocalizedError {
+    case keychain
+    case bridgeRequired
+    case busy
+    case nameRequired
+    case noTargets
+    case invalidArchive
+    case storage
+    case unavailableTargets(missing: Int, unreachable: [String])
+    case cannotDim([String])
+    case activationFailed([String], total: Int)
+    case refreshAfterActivation
 
     var errorDescription: String? {
         switch self {
-        case .invalidAddress: return "Gib die vollständige Home-Assistant-Adresse ein, zum Beispiel http://homeassistant.local:8123."
-        case .insecureAddress: return "Für eine Adresse außerhalb des Heimnetzes ist HTTPS erforderlich."
-        case .invalidToken: return "Gib ein gültiges langlebiges Home-Assistant-Zugriffstoken ein."
-        case .unauthorized: return "Home Assistant verweigert den Zugriff. Prüfe dein Zugriffstoken und die Benutzerrechte."
-        case .redirect: return "Der Server leitet die Anfrage um. Gib die endgültige Home-Assistant-Adresse ein."
-        case .invalidResponse: return "Der Server hat keine gültige Home-Assistant-Antwort gesendet."
-        case .keychain: return "Die Zugangsdaten konnten im iPhone-Schlüsselbund nicht geändert werden."
-        case let .httpStatus(code): return "Home Assistant meldet HTTP \(code). Prüfe die Serveradresse und versuche es erneut."
+        case .keychain:
+            "Die Hue-Zugangsdaten konnten im iPhone-Schlüsselbund nicht geändert werden."
+        case .bridgeRequired:
+            "Verbinde Hauslicht mit deiner Hue Bridge."
+        case .busy:
+            "Warte, bis die aktuelle Hue-Aktion abgeschlossen ist."
+        case .nameRequired:
+            "Gib der Szene einen Namen."
+        case .noTargets:
+            "Wähle mindestens eine Lampe für die Szene."
+        case .invalidArchive:
+            "Die Datei enthält keine gültige Liste eigener Szenen."
+        case .storage:
+            "Die eigenen Szenen konnten auf dem iPhone nicht gelesen oder gespeichert werden."
+        case let .unavailableTargets(missing, unreachable):
+            "Die Szene kann nur mit erreichbaren Zielgeräten verwendet werden. "
+                + [missing > 0 ? "\(missing) auf der Bridge nicht gefunden." : nil,
+                   unreachable.isEmpty ? nil : "Nicht erreichbar \(unreachable.joined(separator: ", "))."]
+                    .compactMap { $0 }.joined(separator: " ")
+        case let .cannotDim(lights):
+            "Diese Zielgeräte unterstützen keine Helligkeitseinstellung \(lights.joined(separator: ", "))."
+        case let .activationFailed(failed, total):
+            "\(total - failed.count) von \(total) Zielgeräten haben die Szene übernommen. Fehlgeschlagen bei \(failed.joined(separator: ", "))."
+        case .refreshAfterActivation:
+            "Die Szene wurde aktiviert. Der aktuelle Lampenstatus konnte anschließend nicht geladen werden."
         }
     }
 }

@@ -1,5 +1,5 @@
 import SwiftUI
-import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 struct ContentView: View {
@@ -16,20 +16,20 @@ struct ContentView: View {
         case scenes
     }
 
-    private var roomNames: RoomNames { RoomNames(store: store) }
-    private var rooms: [String] { roomNames.labels }
+    private var rooms: [String] {
+        Set(store.lights.compactMap(\.roomName))
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
 
     private var visibleLights: [Light] {
         guard let selectedRoom else { return store.lights }
-        let names = roomNames
-        return store.lights.filter { $0.roomName.map(names.label(for:)) == selectedRoom }
+        return store.lights.filter { $0.roomName == selectedRoom }
     }
 
     private var visibleScenes: [HauslichtScene] {
         let scenes = HauslichtScene.all(in: store)
         guard let selectedRoom else { return scenes }
-        let names = roomNames
-        return scenes.filter { names.matches($0.rooms, selection: selectedRoom) }
+        return scenes.filter { $0.rooms(using: store.lights).contains(selectedRoom) }
     }
 
     private var favoriteSceneIDs: [HauslichtScene.ID] {
@@ -49,8 +49,7 @@ struct ContentView: View {
     private var connectionName: String {
         switch store.mode {
         case .demo: "Demomodus"
-        case .connected: "Home Assistant"
-        case .hueBridge: "Philips Hue"
+        case .hueBridge: "Hue Bridge"
         }
     }
 
@@ -103,8 +102,7 @@ struct ContentView: View {
         .onChange(of: selectedRoom) { _, _ in expandedLightID = nil }
         .onChange(of: rooms) { _, names in
             if let selectedRoom, !names.contains(selectedRoom) {
-                let equivalent = roomNames.label(for: selectedRoom)
-                self.selectedRoom = names.contains(equivalent) ? equivalent : nil
+                self.selectedRoom = nil
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -129,7 +127,7 @@ struct ContentView: View {
                     Button {
                         showsConnection = true
                     } label: {
-                        Label("Geräte verbinden", systemImage: "link")
+                        Label("Hue Bridge verbinden", systemImage: "link")
                     }
                 }
                 if let message = store.errorMessage {
@@ -223,160 +221,59 @@ private struct ErrorRow: View {
     }
 }
 
-private struct RoomNames {
-    private static let commonAliases = [
-        (german: ["flur"], english: ["hallway", "corridor"]),
-        (german: ["küche", "kueche"], english: ["kitchen"]),
-        (german: ["wohnzimmer"], english: ["living room"]),
-        (german: ["esszimmer"], english: ["dining room"]),
-        (german: ["schlafzimmer"], english: ["bedroom"]),
-        (german: ["bad", "badezimmer"], english: ["bathroom"]),
-        (german: ["arbeitszimmer", "büro", "buero"], english: ["office", "home office"]),
-        (german: ["gästezimmer", "gaestezimmer"], english: ["guest room"]),
-    ]
-
-    private let aliases: [String: String]
-    let labels: [String]
-
-    @MainActor init(store: LightStore) {
-        let lightRooms = Set(store.lights.compactMap(\.roomName) + store.scenes.compactMap(\.groupName))
-        let appleRooms = Set(store.homeScenes.flatMap(\.roomNames))
-        var matches: [String: String] = [:]
-
-        // HomeKit publishes a home name when there are multiple homes. There is no
-        // reliable mapping from one local Hue Bridge to those distinct HomeKit rooms.
-        if !store.homeScenes.contains(where: { $0.homeName != nil }) {
-            for pair in Self.commonAliases {
-                let comparable = Set(pair.german + pair.english)
-                let bridge = lightRooms.filter { comparable.contains(Self.normalized($0)) }
-                let apple = appleRooms.filter { comparable.contains(Self.normalized($0)) }
-                guard bridge.count == 1, apple.count == 1,
-                      let directName = bridge.first, let appleName = apple.first else { continue }
-                let directIsGerman = pair.german.contains(Self.normalized(directName))
-                let appleIsGerman = pair.german.contains(Self.normalized(appleName))
-                guard directIsGerman != appleIsGerman else { continue }
-                let label = directIsGerman ? directName : appleName
-                matches[directName] = label
-                matches[appleName] = label
-            }
-        }
-
-        aliases = matches
-        labels = Set(lightRooms.union(appleRooms).map { matches[$0] ?? $0 })
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
-
-    func label(for original: String) -> String { aliases[original] ?? original }
-
-    func matches(_ originals: [String], selection: String) -> Bool {
-        originals.contains { label(for: $0) == selection }
-    }
-
-    private static func normalized(_ name: String) -> String {
-        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    }
-}
-
 private enum HauslichtScene: Identifiable {
-    enum Provider: String, CaseIterable, Hashable {
-        case appleHome = "Apple Home"
-        case hue = "Philips Hue"
-    }
+    case own(OwnScene)
+    case bridge(HueScene)
 
-    case appleHome(AppleHomeScene)
-    case hue(HueScene)
-
-    var provider: Provider {
+    var id: String {
         switch self {
-        case .appleHome: .appleHome
-        case .hue: .hue
+        case .own: "local-\(actionID)"
+        case .bridge: "Philips Hue-\(actionID)"
         }
     }
-
-    var id: String { "\(provider.rawValue)-\(actionID)" }
 
     var actionID: String {
         switch self {
-        case .appleHome(let scene): scene.id
-        case .hue(let scene): scene.id
+        case .own(let scene): scene.id.uuidString
+        case .bridge(let scene): scene.id
         }
     }
 
     var name: String {
         switch self {
-        case .appleHome(let scene): scene.name
-        case .hue(let scene): scene.name
-        }
-    }
-
-    var rooms: [String] {
-        switch self {
-        case .appleHome(let scene): scene.roomNames
-        case .hue(let scene): scene.groupName.map { [$0] } ?? []
+        case .own(let scene): scene.name
+        case .bridge(let scene): scene.name
         }
     }
 
     var detail: String {
-        let group: String?
         switch self {
-        case .appleHome(let scene):
-            let roomLabel = scene.groupName ?? (scene.roomNames.count > 1 ? "\(scene.roomNames.count) Räume" : nil)
-            group = [scene.homeName, roomLabel].compactMap { $0 }.joined(separator: " · ")
-        case .hue(let scene):
-            group = scene.groupName
+        case .own(let scene):
+            scene.targets.count == 1 ? "1 Lampe" : "\(scene.targets.count) Lampen"
+        case .bridge(let scene):
+            scene.groupName ?? "Hue Bridge"
         }
-        return [provider.rawValue, group].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    var quickDetail: String {
-        guard provider == .appleHome else { return "Hue" }
-        let count = rooms.count
-        if count == 0 { return "Apple Home" }
-        return count == 1 ? "Apple Home · 1 Raum" : "Apple Home · \(count) Räume"
+    func rooms(using lights: [Light]) -> [String] {
+        switch self {
+        case .own(let scene):
+            let targetIDs = Set(scene.targets.map(\.lightID))
+            return Set(lights.filter { targetIDs.contains($0.id) }.compactMap(\.roomName))
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        case .bridge(let scene):
+            return scene.groupName.map { [$0] } ?? []
+        }
     }
 
     @MainActor static func all(in store: LightStore) -> [Self] {
-        store.homeScenes.map(Self.appleHome) + store.scenes.map(Self.hue)
+        store.ownScenes.map(Self.own) + store.scenes.map(Self.bridge)
     }
 
     @MainActor func recall(using store: LightStore) async {
         switch self {
-        case .appleHome(let scene): await store.recall(scene)
-        case .hue(let scene): await store.recall(scene)
-        }
-    }
-}
-
-@MainActor
-private struct AppleHomeConnectionControl: View {
-    @ObservedObject var store: LightStore
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        switch store.appleHomeAccess {
-        case .notRequested:
-            Button {
-                store.connectAppleHome()
-            } label: {
-                Label("Apple Home verbinden", systemImage: "house")
-                    .frame(minHeight: 34)
-            }
-        case .loading:
-            ProgressView("Lade Apple-Home-Szenen …")
-        case .authorized:
-            let count = store.homeScenes.count
-            Label(count == 1 ? "1 Szene verfügbar" : "\(count) Szenen verfügbar", systemImage: "checkmark.circle")
-        case .denied:
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Erlaube Hauslicht in den iPhone-Einstellungen den Zugriff auf Apple Home.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Button("Einstellungen öffnen") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        openURL(url)
-                    }
-                }
-            }
+        case .own(let scene): await store.recall(scene)
+        case .bridge(let scene): await store.recall(scene)
         }
     }
 }
@@ -395,7 +292,7 @@ private struct SceneRow: View {
                 Label {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(scene.name)
-                        Text(scene.quickDetail)
+                        Text(scene.detail)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -417,7 +314,7 @@ private struct SceneRow: View {
                 }
             }
             .buttonStyle(.borderless)
-            .disabled(store.isLoading || !store.pendingIDs.isEmpty || store.recallingSceneID != nil)
+            .disabled(store.mode != .hueBridge || store.isLoading || !store.pendingIDs.isEmpty || store.recallingSceneID != nil)
         }
     }
 }
@@ -429,61 +326,41 @@ private struct SceneCatalogView: View {
     let showConnections: () -> Void
     @State private var search = ""
     @State private var room: String?
-    @State private var provider: HauslichtScene.Provider?
+    @State private var editor: Editor?
+    @State private var showsFileImporter = false
+    @State private var importError: String?
 
-    init(store: LightStore, favoriteSceneIDs: Binding<[HauslichtScene.ID]>,
-         showConnections: @escaping () -> Void) {
-        self.store = store
-        _provider = State(initialValue: store.appleHomeAccess == .authorized && !store.homeScenes.isEmpty ? .appleHome : nil)
-        _favoriteSceneIDs = favoriteSceneIDs
-        self.showConnections = showConnections
+    private enum Editor: String, Identifiable {
+        case create, paste
+        var id: Self { self }
     }
 
     private var scenes: [HauslichtScene] { HauslichtScene.all(in: store) }
 
-    private var providers: [HauslichtScene.Provider] {
-        HauslichtScene.Provider.allCases.filter { provider in
-            scenes.contains { $0.provider == provider }
-        }
-    }
-
-    private var roomNames: RoomNames { RoomNames(store: store) }
-
     private var groups: [String] {
-        let names = roomNames
-        return Set(scenes.flatMap(\.rooms).map(names.label(for:)))
+        Set(scenes.flatMap { $0.rooms(using: store.lights) })
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
-    private var displayedScenes: [HauslichtScene] {
-        let names = roomNames
-        return scenes.filter { scene in
-            (room.map { names.matches(scene.rooms, selection: $0) } ?? true) &&
-                (provider == nil || scene.provider == provider) &&
-                (search.isEmpty || scene.name.localizedStandardContains(search)
-                    || scene.rooms.contains {
-                        $0.localizedStandardContains(search) || names.label(for: $0).localizedStandardContains(search)
-                    })
-        }
+    private func matchesFilters(_ scene: HauslichtScene) -> Bool {
+        let rooms = scene.rooms(using: store.lights)
+        return (room.map(rooms.contains) ?? true) &&
+            (search.isEmpty || scene.name.localizedStandardContains(search)
+                || rooms.contains { $0.localizedStandardContains(search) })
     }
 
     var body: some View {
         NavigationStack {
             List {
-                if store.appleHomeAccess != .authorized {
-                    Section {
-                        AppleHomeConnectionControl(store: store)
+                if store.mode == .demo {
+                    Button(action: showConnections) {
+                        Label("Hue Bridge verbinden", systemImage: "link")
                     }
                 }
                 if let message = store.errorMessage {
                     ErrorRow(message: message)
                 }
-                if displayedScenes.isEmpty && store.appleHomeAccess != .loading && !store.isLoading {
-                    ContentUnavailableView("Keine Szenen gefunden", systemImage: "sparkles")
-                }
-                ForEach(displayedScenes) { scene in
-                    SceneRow(store: store, scene: scene, favoriteSceneIDs: $favoriteSceneIDs)
-                }
+                sceneSections
             }
             .listStyle(.insetGrouped)
             .navigationTitle("Szenen")
@@ -491,45 +368,227 @@ private struct SceneCatalogView: View {
             .refreshable { await store.reload() }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if providers.count > 1 || !groups.isEmpty {
+                    if !groups.isEmpty {
                         Menu {
-                            if providers.count > 1 {
-                                Picker("Quelle", selection: $provider) {
-                                    Text("Alle Quellen").tag(nil as HauslichtScene.Provider?)
-                                    ForEach(providers, id: \.self) { item in
-                                        Text(item.rawValue).tag(Optional(item))
-                                    }
-                                }
-                            }
-                            if !groups.isEmpty {
-                                roomPicker(groups, selection: $room)
-                            }
+                            roomPicker(groups, selection: $room)
                         } label: {
-                            Label("Szenen filtern", systemImage: "line.3.horizontal.decrease")
+                            Label("Raum auswählen", systemImage: "line.3.horizontal.decrease")
                                 .labelStyle(.iconOnly)
                         }
-                        .accessibilityValue([provider?.rawValue, room].compactMap { $0 }.joined(separator: ", "))
+                        .accessibilityValue(room ?? "Alle Räume")
                     }
-                    Button(action: showConnections) {
-                        Label("Verbindung einstellen", systemImage: "gearshape")
+                    Menu {
+                        Button {
+                            editor = .create
+                        } label: {
+                            Label("Szene aus Lampenzuständen", systemImage: "lightbulb")
+                        }
+                        .disabled(store.mode != .hueBridge || !store.lights.contains(where: \.isAvailable))
+
+                        Button {
+                            showsFileImporter = true
+                        } label: {
+                            Label("JSON-Datei importieren", systemImage: "folder")
+                        }
+
+                        Button {
+                            editor = .paste
+                        } label: {
+                            Label("JSON einfügen", systemImage: "clipboard")
+                        }
+                    } label: {
+                        Label("Szene hinzufügen", systemImage: "plus")
                             .labelStyle(.iconOnly)
                     }
                 }
             }
-            .onChange(of: groups, initial: true) { _, names in
+            .onChange(of: groups) { _, names in
                 if let room, !names.contains(room) {
-                    let equivalent = roomNames.label(for: room)
-                    self.room = names.contains(equivalent) ? equivalent : nil
+                    self.room = nil
                 }
             }
-            .onChange(of: providers, initial: true) { old, choices in
-                if let provider, !choices.contains(provider) {
-                    self.provider = nil
-                }
-                if provider == nil, !old.contains(.appleHome), choices.contains(.appleHome) {
-                    provider = .appleHome
+            .sheet(item: $editor) { editor in
+                switch editor {
+                case .create: SceneCaptureView(store: store, onSave: clearFilters)
+                case .paste: ScenePasteView(store: store, onImport: clearFilters)
                 }
             }
+            .fileImporter(isPresented: $showsFileImporter, allowedContentTypes: [.json]) { result in
+                importFile(result)
+            }
+            .alert("Import fehlgeschlagen", isPresented: Binding {
+                importError != nil
+            } set: { showing in
+                if !showing { importError = nil }
+            }) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(importError ?? "")
+            }
+        }
+    }
+
+    @ViewBuilder private var sceneSections: some View {
+        let own = store.ownScenes.map(HauslichtScene.own).filter(matchesFilters)
+        let bridge = store.scenes.map(HauslichtScene.bridge).filter(matchesFilters)
+        if !own.isEmpty {
+            Section("Meine Szenen") {
+                ForEach(own) { scene in
+                    SceneRow(store: store, scene: scene, favoriteSceneIDs: $favoriteSceneIDs)
+                }
+            }
+        }
+        if !bridge.isEmpty {
+            Section("Szenen der Hue Bridge") {
+                ForEach(bridge) { scene in
+                    SceneRow(store: store, scene: scene, favoriteSceneIDs: $favoriteSceneIDs)
+                }
+            }
+        }
+        if own.isEmpty && bridge.isEmpty && !store.isLoading {
+            ContentUnavailableView("Keine Szenen gefunden", systemImage: "sparkles")
+        }
+    }
+
+    private func importFile(_ result: Result<URL, Error>) {
+        do {
+            let url = try result.get()
+            let accessing = url.startAccessingSecurityScopedResource()
+            defer { if accessing { url.stopAccessingSecurityScopedResource() } }
+            try store.importOwnScenes(Data(contentsOf: url))
+            clearFilters()
+        } catch {
+            importError = error.localizedDescription
+        }
+    }
+
+    private func clearFilters() {
+        search = ""
+        room = nil
+    }
+}
+
+@MainActor
+private struct SceneCaptureView: View {
+    @ObservedObject var store: LightStore
+    let onSave: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var selection: Set<Light.ID> = []
+    @State private var isSaving = false
+    @State private var failure: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Szenenname", text: $name)
+                    .textInputAutocapitalization(.words)
+                Section("Lampen auswählen") {
+                    ForEach(store.lights.filter(\.isAvailable)) { light in
+                        Toggle(isOn: selected(light.id)) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(light.name)
+                                if let room = light.roomName {
+                                    Text(room).font(.subheadline).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                if let failure {
+                    ErrorRow(message: failure)
+                }
+                if isSaving {
+                    ProgressView("Lampen werden gelesen …")
+                }
+            }
+            .navigationTitle("Neue Szene")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Abbrechen") { dismiss() }
+                        .disabled(isSaving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Speichern", action: save)
+                        .disabled(isSaving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selection.isEmpty)
+                }
+            }
+            .interactiveDismissDisabled(isSaving)
+        }
+    }
+
+    private func selected(_ id: Light.ID) -> Binding<Bool> {
+        Binding {
+            selection.contains(id)
+        } set: { isSelected in
+            if isSelected { selection.insert(id) } else { selection.remove(id) }
+        }
+    }
+
+    private func save() {
+        isSaving = true
+        failure = nil
+        Task {
+            defer { isSaving = false }
+            do {
+                try await store.captureScene(name: name, lightIDs: selection)
+                onSave()
+                dismiss()
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+    }
+}
+
+@MainActor
+private struct ScenePasteView: View {
+    @ObservedObject var store: LightStore
+    let onImport: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var json = ""
+    @State private var failure: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Szenen-JSON") {
+                    PasteButton(payloadType: String.self) { payloads in
+                        if let first = payloads.first { json = first }
+                    }
+                    TextEditor(text: $json)
+                        .font(.system(.body, design: .monospaced))
+                        .frame(minHeight: 180)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("Szenen-JSON")
+                }
+                if let failure {
+                    ErrorRow(message: failure)
+                }
+            }
+            .navigationTitle("JSON einfügen")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Abbrechen") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Importieren", action: importJSON)
+                        .disabled(json.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+    }
+
+    private func importJSON() {
+        do {
+            try store.importOwnScenes(Data(json.utf8))
+            onImport()
+            dismiss()
+        } catch {
+            failure = error.localizedDescription
         }
     }
 }
@@ -539,25 +598,34 @@ private struct SceneDetailView: View {
     @ObservedObject var store: LightStore
     let scene: HauslichtScene
     @Binding var favoriteSceneIDs: [HauslichtScene.ID]
+    @Environment(\.dismiss) private var dismiss
+    @State private var showsDeleteConfirmation = false
+    @State private var deleteError: String?
 
     private var isFavorite: Bool { favoriteSceneIDs.contains(scene.id) }
 
     var body: some View {
         List {
-            Section {
-                LabeledContent("Quelle", value: scene.provider.rawValue)
-                if !scene.rooms.isEmpty {
-                    LabeledContent("Räume", value: scene.rooms.joined(separator: ", "))
-                }
-                if case let .appleHome(homeScene) = scene, let homeName = homeScene.homeName {
-                    LabeledContent("Zuhause", value: homeName)
-                }
-                if let message = store.errorMessage {
-                    ErrorRow(message: message)
-                }
+            if let message = store.errorMessage {
+                ErrorRow(message: message)
             }
-            if case let .appleHome(homeScene) = scene {
-                deviceSettings(for: homeScene)
+            if let deleteError {
+                ErrorRow(message: deleteError)
+            }
+            switch scene {
+            case .own(let ownScene):
+                targetSections(for: ownScene)
+                Section {
+                    Button("Szene löschen", role: .destructive) {
+                        showsDeleteConfirmation = true
+                    }
+                    .disabled(store.recallingSceneID != nil)
+                }
+            case .bridge(let bridgeScene):
+                LabeledContent("Quelle", value: "Hue Bridge")
+                if let group = bridgeScene.groupName {
+                    LabeledContent("Raum oder Zone", value: group)
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -588,58 +656,53 @@ private struct SceneDetailView: View {
                             .labelStyle(.iconOnly)
                     }
                 }
-                .disabled(store.isLoading || !store.pendingIDs.isEmpty || store.recallingSceneID != nil)
+                .disabled(store.mode != .hueBridge || store.isLoading || !store.pendingIDs.isEmpty || store.recallingSceneID != nil)
             }
+        }
+        .confirmationDialog("Szene löschen?", isPresented: $showsDeleteConfirmation, titleVisibility: .visible) {
+            Button("Löschen", role: .destructive, action: delete)
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text(scene.name)
         }
     }
 
-    @ViewBuilder private func deviceSettings(for homeScene: AppleHomeScene) -> some View {
-        let groups = Dictionary(grouping: homeScene.settings, by: \.roomName)
-        let rooms = groups.keys.sorted {
-            switch ($0, $1) {
-            case let (left?, right?): left.localizedStandardCompare(right) == .orderedAscending
-            case (_?, nil): true
-            default: false
-            }
-        }
-
-        ForEach(rooms, id: \.self) { room in
-            Section(room ?? "Geräteeinstellungen") {
-                accessoryRows(for: groups[room] ?? [])
-            }
-        }
-        if homeScene.actionCount == 0 {
-            Text("Die Szene enthält keine Geräteaktionen.")
-                .foregroundStyle(.secondary)
-        } else if homeScene.actionCount > homeScene.settings.count {
-            Text("Weitere Aktionen führt Apple Home beim Aktivieren der Szene aus.")
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func accessoryRows(for settings: [AppleHomeSceneSetting]) -> some View {
-        let accessories = Dictionary(grouping: settings, by: \.accessoryID)
-        let ids = accessories.keys.sorted { left, right in
-            let firstName = accessories[left]?.first?.accessoryName ?? ""
-            let secondName = accessories[right]?.first?.accessoryName ?? ""
-            let comparison = firstName.localizedStandardCompare(secondName)
-            return comparison == .orderedSame ? left < right : comparison == .orderedAscending
-        }
-
-        return ForEach(ids, id: \.self) { id in
-            if let values = accessories[id], let first = values.first {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(first.accessoryName)
-                        .font(.headline)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(values) { setting in
-                        LabeledContent(setting.title, value: setting.value)
-                            .font(.subheadline)
-                    }
+    private func targetSections(for scene: OwnScene) -> some View {
+        ForEach(scene.targets, id: \.lightID) { target in
+            let light = store.lights.first { $0.id == target.lightID }
+            Section(light?.name ?? "Lampe") {
+                if let room = light?.roomName {
+                    LabeledContent("Raum", value: room)
                 }
-                .padding(.vertical, 4)
-                .accessibilityElement(children: .contain)
+                if let on = target.on {
+                    LabeledContent("Schaltzustand", value: on ? "Ein" : "Aus")
+                }
+                if let brightness = target.brightness {
+                    LabeledContent("Helligkeit", value: "\(brightness.formatted()) %")
+                }
+                if let temperature = target.colorTemperature {
+                    LabeledContent("Farbtemperatur", value: "\(temperature) Mired")
+                }
+                if let color = target.xy {
+                    LabeledContent("Farbe (CIE xy)", value: "\(color.x), \(color.y)")
+                }
+                if light == nil {
+                    Text("Diese Lampe ist zurzeit nicht verfügbar.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
+        }
+    }
+
+    private func delete() {
+        guard case let .own(ownScene) = scene else { return }
+        do {
+            try store.deleteOwnScene(ownScene)
+            favoriteSceneIDs.removeAll { $0 == scene.id }
+            dismiss()
+        } catch {
+            deleteError = error.localizedDescription
         }
     }
 }
@@ -792,44 +855,24 @@ private struct LightRow: View {
 private struct ConnectionView: View {
     @ObservedObject var store: LightStore
     @Environment(\.dismiss) private var dismiss
-    @State private var hueAddress = ""
-    @State private var homeAssistantAddress = ""
-    @State private var token = ""
-    @State private var connecting: Backend?
-    @State private var isDiscoveringHue = false
-    @State private var connectionError: (backend: Backend, message: String)?
-    @FocusState private var focusedField: Field?
-
-    private enum Backend: Equatable {
-        case hueBridge
-        case homeAssistant
-
-        var fallbackError: String {
-            switch self {
-            case .hueBridge: "Die Hue Bridge konnte nicht verbunden werden."
-            case .homeAssistant: "Home Assistant konnte nicht verbunden werden."
-            }
-        }
-    }
-
-    private enum Field: Hashable {
-        case hueAddress
-        case homeAssistantAddress
-        case homeAssistantToken
-    }
+    @State private var address = ""
+    @State private var isConnecting = false
+    @State private var isDiscovering = false
+    @State private var connectionError: String?
+    @FocusState private var isAddressFocused: Bool
 
     private var isBusy: Bool {
-        connecting != nil || isDiscoveringHue || store.isLoading
+        isConnecting || isDiscovering || store.isLoading
             || !store.pendingIDs.isEmpty || store.recallingSceneID != nil
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                if store.mode != .demo {
+                if store.mode == .hueBridge {
                     Section("Aktive Verbindung") {
                         if let url = store.connectionURL {
-                            Text(url)
+                            LabeledContent("Adresse", value: url)
                         }
                         Button("Verbindung trennen", role: .destructive) {
                             store.disconnect()
@@ -840,18 +883,8 @@ private struct ConnectionView: View {
                 }
 
                 Section {
-                    AppleHomeConnectionControl(store: store)
-                } header: {
-                    Text("Apple Home")
-                } footer: {
-                    Text("Aktiviere deine vorhandenen Apple-Home-Szenen und sieh ihre Geräteeinstellungen ein.")
-                }
-
-                Section {
-                    Button {
-                        discoverHue()
-                    } label: {
-                        if isDiscoveringHue {
+                    Button(action: discover) {
+                        if isDiscovering {
                             ProgressView("Hue Bridge wird gesucht …")
                         } else {
                             Label("Bridge suchen", systemImage: "magnifyingglass")
@@ -859,64 +892,31 @@ private struct ConnectionView: View {
                     }
                     .disabled(isBusy)
 
-                    TextField("IP-Adresse oder Hostname", text: $hueAddress)
+                    TextField("IP-Adresse oder Hostname", text: $address)
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .focused($focusedField, equals: .hueAddress)
-                        .disabled(isDiscoveringHue || connecting != nil)
+                        .focused($isAddressFocused)
+                        .disabled(isDiscovering || isConnecting)
                         .accessibilityLabel("Adresse der Hue Bridge")
 
-                    Button {
-                        connect(.hueBridge)
-                    } label: {
-                        if connecting == .hueBridge {
+                    Button(action: connect) {
+                        if isConnecting {
                             ProgressView("Hue Bridge wird gekoppelt …")
                         } else {
                             Text("Bridge koppeln")
                         }
                     }
-                    .disabled(isBusy || hueAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isBusy || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                    connectionStatus(for: .hueBridge)
+                    if let connectionError {
+                        ErrorRow(message: connectionError)
+                    }
                 } header: {
                     Text("Philips Hue Bridge")
                 } footer: {
-                    Text("Suche zuerst nach der Bridge und erlaube den Zugriff aufs lokale Netzwerk. Drücke danach die große Taste auf der Bridge und tippe innerhalb von 30 Sekunden auf „Bridge koppeln“.")
-                }
-
-                Section {
-                    TextField("http://homeassistant.local:8123", text: $homeAssistantAddress)
-                        .keyboardType(.URL)
-                        .textContentType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focusedField, equals: .homeAssistantAddress)
-                        .disabled(connecting != nil)
-                        .accessibilityLabel("Home-Assistant-Adresse")
-                    SecureField("Langlebiges Zugriffstoken", text: $token)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($focusedField, equals: .homeAssistantToken)
-                        .disabled(connecting != nil)
-                    Button {
-                        connect(.homeAssistant)
-                    } label: {
-                        if connecting == .homeAssistant {
-                            ProgressView("Verbindung wird geprüft …")
-                        } else {
-                            Text("Verbinden")
-                        }
-                    }
-                    .disabled(isBusy || homeAssistantAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                              || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    connectionStatus(for: .homeAssistant)
-                } header: {
-                    Text("Home Assistant")
-                } footer: {
-                    Text("Erstelle das Zugriffstoken in deinem Home-Assistant-Profil unter „Sicherheit“.")
+                    Text("Suche die Bridge und erlaube den Zugriff aufs lokale Netzwerk. Drücke danach die große Taste auf der Bridge und tippe innerhalb von 30 Sekunden auf „Bridge koppeln“.")
                 }
             }
             .navigationTitle("Verbindung")
@@ -924,60 +924,38 @@ private struct ConnectionView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Fertig") { dismiss() }
-                        .disabled(connecting != nil || isDiscoveringHue)
+                        .disabled(isConnecting || isDiscovering)
                 }
             }
-            .interactiveDismissDisabled(connecting != nil || isDiscoveringHue)
-            .onAppear {
-                switch store.mode {
-                case .hueBridge: hueAddress = store.connectionURL ?? ""
-                case .connected: homeAssistantAddress = store.connectionURL ?? ""
-                case .demo: break
-                }
-            }
+            .interactiveDismissDisabled(isConnecting || isDiscovering)
+            .onAppear { address = store.connectionURL ?? "" }
         }
     }
 
-    @ViewBuilder private func connectionStatus(for backend: Backend) -> some View {
-        if let connectionError, connectionError.backend == backend {
-            Label(connectionError.message, systemImage: "exclamationmark.circle")
-                .foregroundStyle(.secondary)
-                .accessibilityAddTraits(.updatesFrequently)
-        }
-    }
-
-    private func discoverHue() {
-        focusedField = nil
-        isDiscoveringHue = true
+    private func discover() {
+        isAddressFocused = false
+        isDiscovering = true
         connectionError = nil
         Task {
-            if let address = await HueDiscovery.findBridge() {
-                hueAddress = address
+            defer { isDiscovering = false }
+            if let discoveredAddress = await HueDiscovery.findBridge() {
+                address = discoveredAddress
             } else {
-                connectionError = (.hueBridge, "Keine Hue Bridge gefunden. Prüfe das WLAN und erlaube Hauslicht den Zugriff aufs lokale Netzwerk. Du kannst die Adresse auch manuell eingeben.")
+                connectionError = "Keine Hue Bridge gefunden. Prüfe das WLAN und erlaube Hauslicht den Zugriff aufs lokale Netzwerk. Du kannst die Adresse auch manuell eingeben."
             }
-            isDiscoveringHue = false
         }
     }
 
-    private func connect(_ backend: Backend) {
-        focusedField = nil
-        connecting = backend
+    private func connect() {
+        isAddressFocused = false
+        isConnecting = true
         connectionError = nil
         Task {
-            let success: Bool
-            switch backend {
-            case .hueBridge:
-                success = await store.connectToHue(host: hueAddress)
-            case .homeAssistant:
-                success = await store.connect(url: homeAssistantAddress, token: token)
-            }
-            connecting = nil
-            if success {
-                token = ""
+            defer { isConnecting = false }
+            if await store.connectToHue(host: address) {
                 dismiss()
             } else {
-                connectionError = (backend, store.errorMessage ?? backend.fallbackError)
+                connectionError = store.errorMessage ?? "Die Hue Bridge konnte nicht verbunden werden."
             }
         }
     }
