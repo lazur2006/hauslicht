@@ -202,6 +202,7 @@ struct ContentView: View {
     }
 }
 
+@MainActor
 private func roomPicker(_ rooms: [String], selection: Binding<String?>) -> some View {
     Picker("Raum", selection: selection) {
         Text("Alle Räume").tag(nil as String?)
