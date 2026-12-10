@@ -10,6 +10,10 @@
 			<key>INAlternativeAppName</key>
 			<string>Ray Lights</string>
 		</dict>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Raye</string>
+		</dict>
 	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
