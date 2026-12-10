@@ -1,0 +1,61 @@
+name: Build iPhone IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Hauslicht/**
+      - Hauslicht.xcodeproj/**
+      - .github/workflows/build-ipa.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned iPhone app
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build for physical iPhones
+        run: |
+          xcodebuild -version
+          xcodebuild build \
+            -project Hauslicht.xcodeproj \
+            -scheme Hauslicht \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/hauslicht-build" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package and verify the IPA
+        run: |
+          app="$RUNNER_TEMP/hauslicht-build/Build/Products/Release-iphoneos/Hauslicht.app"
+          ipa="$GITHUB_WORKSPACE/Hauslicht.ipa"
+          staging="$(mktemp -d)"
+
+          test -x "$app/Hauslicht"
+          lipo -verify_arch arm64 "$app/Hauslicht"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = de.hauslicht.prototype
+
+          mkdir -p "$staging/Payload"
+          ditto "$app" "$staging/Payload/Hauslicht.app"
+          ditto -c -k --norsrc --keepParent "$staging/Payload" "$ipa"
+          unzip -tq "$ipa"
+          shasum -a 256 "$ipa"
+
+      - name: Upload Hauslicht.ipa
+        uses: actions/upload-artifact@v7
+        with:
+          path: Hauslicht.ipa
+          archive: false
+          if-no-files-found: error
