@@ -44,7 +44,7 @@ jobs:
           staging="$(mktemp -d)"
 
           test -x "$app/Hauslicht"
-          lipo -verify_arch arm64 "$app/Hauslicht"
+          lipo "$app/Hauslicht" -verify_arch arm64
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = de.hauslicht.prototype
 
           mkdir -p "$staging/Payload"
