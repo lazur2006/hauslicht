@@ -1,4 +1,5 @@
 "Set the ${scene} lighting scene in ${applicationName}" = "Aktiviere die Lichtszene ${scene} mit ${applicationName}";
 "Choose a lighting scene in ${applicationName}" = "Wähle eine Lichtszene mit ${applicationName}";
+"Activate ${scene} with ${applicationName}" = "Aktiviere ${scene} mit ${applicationName}";
 "Start ${scene} with ${applicationName}" = "Starte ${scene} mit ${applicationName}";
 "Start a scene with ${applicationName}" = "Starte eine Szene mit ${applicationName}";

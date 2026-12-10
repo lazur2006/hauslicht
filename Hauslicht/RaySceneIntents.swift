@@ -86,6 +86,7 @@ struct RayAppShortcuts: AppShortcutsProvider {
             phrases: [
                 "Set the \(\.$scene) lighting scene in \(.applicationName)",
                 "Choose a lighting scene in \(.applicationName)",
+                "Activate \(\.$scene) with \(.applicationName)",
                 "Start \(\.$scene) with \(.applicationName)",
                 "Start a scene with \(.applicationName)"
             ],
