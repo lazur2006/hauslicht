@@ -222,6 +222,7 @@ final class LightStore: ObservableObject {
         defer { finishRecalling(for: currentID) }
 
         do {
+            var reloadCatalog = false
             if let native = mirroredScene(for: selected) {
                 do {
                     let start = Date()
@@ -232,14 +233,12 @@ final class LightStore: ObservableObject {
                     applySceneTargets(selected.targets)
                     refreshStatusAfterRecall(at: connection)
                     return
-                } catch HueError.unsupportedBridge {
-                    mirroredScenes.removeAll { $0.id == native.id }
-                    sceneCatalogRevision += 1
-                    sceneSyncPending = true
-                } catch HueError.requestRejected {
-                    // This firmware can also report a deleted scene as a generic CLIP error.
+                } catch HueError.unsupportedBridge, HueError.requestRejected {
+                    // Reconcile before recreating a scene. A rejection can also be transient.
+                    reloadCatalog = true
                 }
             }
+            defer { refreshStatusAfterRecall(at: connection, reloadCatalog: reloadCatalog) }
             try await recallUsingLightCommands(selected, at: connection)
         } catch {
             show(error, for: currentID)
@@ -270,7 +269,6 @@ final class LightStore: ObservableObject {
             }
         }
         applySceneTargets(succeeded)
-        refreshStatusAfterRecall(at: connection)
         if !failed.isEmpty { throw OwnSceneError.activationFailed(failed, total: scene.targets.count) }
     }
 
@@ -424,6 +422,8 @@ final class LightStore: ObservableObject {
             } catch {
                 guard !Task.isCancelled, connectionID == currentID else { return }
                 sceneLog.error("Could not prepare Hue scene: \(error.localizedDescription, privacy: .public)")
+                if let hueError = error as? HueError,
+                   [.unreachable, .authorization, .certificateMismatch].contains(hueError) { return }
             }
         }
         for scene in mirroredScenes where obsoleteSceneMarkers.contains(scene.appData ?? "") {
@@ -469,16 +469,21 @@ final class LightStore: ObservableObject {
         }
     }
 
-    private func refreshStatusAfterRecall(at connection: HueConnection) {
+    private func refreshStatusAfterRecall(at connection: HueConnection, reloadCatalog: Bool = false) {
         let revision = lightRevision
         let currentID = connectionID
         statusRefreshTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: .milliseconds(500))
                 guard let self, connectionID == currentID, lightRevision == revision, isIdle else { return }
+                let catalogRevision = sceneCatalogRevision
                 let snapshot = try await hueClient.snapshot(from: connection)
                 guard !Task.isCancelled, connectionID == currentID, lightRevision == revision, isIdle else { return }
-                lights = snapshot.lights
+                if reloadCatalog {
+                    apply(snapshot, catalogRevision: catalogRevision)
+                } else {
+                    lights = snapshot.lights
+                }
             } catch {
                 return
             }

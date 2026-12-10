@@ -654,7 +654,7 @@ private final class BridgeDelegate: NSObject, URLSessionTaskDelegate, @unchecked
     }
 }
 
-enum HueError: LocalizedError {
+enum HueError: LocalizedError, Equatable {
     case invalidAddress, linkButtonRequired, pairingRejected, certificateMismatch, unreachable
     case authorization, unsupportedBridge, requestRejected, invalidResponse, invalidResource
     case invalidSceneTarget
