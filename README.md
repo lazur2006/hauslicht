@@ -1,6 +1,6 @@
 # Hauslicht
 
-Hauslicht ist ein nativer iPhone-Prototyp zur Lichtsteuerung. Im Heimnetz verbindet sich die App direkt mit einer Philips Hue Bridge mit CLIP API v2. Sie schaltet und dimmt Lampen, zeigt Zubehör an und aktiviert die auf der Bridge gespeicherten Szenen. Der Demomodus und die Lichtsteuerung über Home Assistant sind ebenfalls verfügbar.
+Hauslicht ist ein nativer iPhone-Prototyp zur Lichtsteuerung. Im Heimnetz verbindet sich die App direkt mit einer Philips Hue Bridge mit CLIP API v2. Die Oberfläche bietet Raumfilter, schnellen Szenenzugriff und eine kompakte Lampenübersicht. Mit Apple-Home-Zugriff zeigt und startet Hauslicht dort gespeicherte Szenen samt Geräteeinstellungen. Hue-Szenen, der Demomodus und die Lichtsteuerung über Home Assistant sind ebenfalls verfügbar.
 
 ## Auf dem iPhone testen
 
@@ -17,6 +17,14 @@ Mit dem kostenlosen Apple Account ist die Signatur sieben Tage gültig. Danach k
 ### Alternative mit Xcode auf dem Mac
 
 Öffne `Hauslicht.xcodeproj` in einer Xcode-Version, die dein iPhone unterstützt. Melde dich in **Xcode → Settings → Apple Accounts** an. Wähle im Target **Hauslicht** unter **Signing & Capabilities** dein **Personal Team** und aktiviere **Automatically manage signing**. Falls die Bundle-ID schon vergeben ist, ersetze sie durch eine eigene. Verbinde dein iPhone, wähle es in Xcode als Ziel, aktiviere bei Bedarf den Entwicklermodus und drücke **⌘R**. [Apple zur Geräteinstallation](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
+
+## Szenen aus Apple Home
+
+Für Apple Home muss das Signierprofil der installierten App die HomeKit-Berechtigung enthalten. Xcode richtet dafür unter **Signing & Capabilities** die HomeKit-Fähigkeit ein. Die unsignierte IPA aus GitHub Actions erhält ihre Berechtigungen bei der Installation aus dem verwendeten Signierprofil. [Apple zur HomeKit-Berechtigung](https://developer.apple.com/documentation/xcode/configuring-homekit-access)
+
+1. Tippe in Hauslicht auf **Apple Home verbinden** und erlaube den Zugriff bei der iOS-Abfrage.
+2. Unter **Szenen** erscheinen die in Apple Home gespeicherten Originale. **Details** zeigt die gespeicherten Zielwerte, etwa Schaltzustand, Helligkeit und Farbe, soweit HomeKit sie bereitstellt.
+3. Beim Starten einer Apple-Home-Szene führt HomeKit die gespeicherte Originalszene aus. Unter **Alle Szenen** kannst du nach Namen suchen und die Quelle auswählen.
 
 ## Hue Bridge direkt verbinden
 

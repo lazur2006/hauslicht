@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var selectedRoom: String?
     @State private var expandedLightID: Light.ID?
     @State private var sheet: Sheet?
+    @AppStorage("favorite-scene-ids") private var favoriteSceneData = Data()
 
     private enum Sheet: Identifiable {
         case connection, sceneCatalog, accessories
@@ -40,6 +41,20 @@ struct ContentView: View {
     private var visibleScenes: [HauslichtScene] {
         guard let selectedRoom else { return scenes }
         return scenes.filter { $0.rooms.contains(selectedRoom) }
+    }
+
+    private var favoriteSceneIDs: [HauslichtScene.ID] {
+        (try? JSONDecoder().decode([HauslichtScene.ID].self, from: favoriteSceneData)) ?? []
+    }
+
+    private var favoriteBinding: Binding<[HauslichtScene.ID]> {
+        Binding {
+            favoriteSceneIDs
+        } set: { ids in
+            if let data = try? JSONEncoder().encode(ids) {
+                favoriteSceneData = data
+            }
+        }
     }
 
     private var connectionLabel: (title: String, icon: String) {
@@ -81,10 +96,10 @@ struct ContentView: View {
                 case .connection:
                     ConnectionView(store: store)
                 case .sceneCatalog:
-                    SceneCatalogView(store: store, initialRoom: selectedRoom)
+                    SceneCatalogView(store: store, initialRoom: selectedRoom, favoriteSceneIDs: favoriteBinding)
                 case .sceneDetails(let scene):
                     HauslichtSheet(title: "Szene") {
-                        SceneDetailView(store: store, scene: scene)
+                        SceneDetailView(store: store, scene: scene, favoriteSceneIDs: favoriteBinding)
                     }
                 case .accessories:
                     HauslichtSheet(title: "Zubehör") {
@@ -220,7 +235,15 @@ struct ContentView: View {
     }
 
     private var quickScenes: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let visible = visibleScenes
+        let favoriteIDs = favoriteSceneIDs
+        let identifiers = Set(favoriteIDs)
+        let scenesByID = Dictionary(visible.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let pinned = favoriteIDs.compactMap { scenesByID[$0] }
+        let remaining = visible.lazy.filter { !identifiers.contains($0.id) }.prefix(max(0, 8 - pinned.count))
+        let quick = pinned + Array(remaining)
+
+        return VStack(alignment: .leading, spacing: 9) {
             HStack {
                 HauslichtHeading(title: "Szenen")
                 Spacer()
@@ -250,15 +273,15 @@ struct ContentView: View {
                 Text("In Apple Home sind keine Szenen verfügbar.")
                     .font(.subheadline)
                     .foregroundStyle(HauslichtPalette.secondary)
-            } else if visibleScenes.isEmpty && !scenes.isEmpty {
+            } else if quick.isEmpty && !scenes.isEmpty {
                 Text("Für diesen Raum ist keine Szene hinterlegt.")
                     .font(.subheadline)
                     .foregroundStyle(HauslichtPalette.secondary)
-            } else if !visibleScenes.isEmpty {
+            } else if !quick.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 10) {
-                        ForEach(visibleScenes.prefix(8)) { scene in
-                            QuickSceneTile(store: store, scene: scene) {
+                        ForEach(quick) { scene in
+                            QuickSceneTile(store: store, scene: scene, isFavorite: identifiers.contains(scene.id)) {
                                 sheet = .sceneDetails(scene)
                             }
                         }
@@ -485,6 +508,7 @@ private struct AppleHomeConnectionControl: View {
 private struct QuickSceneTile: View {
     @ObservedObject var store: LightStore
     let scene: HauslichtScene
+    let isFavorite: Bool
     let showDetails: () -> Void
 
     var body: some View {
@@ -493,17 +517,26 @@ private struct QuickSceneTile: View {
                 Task { await scene.recall(using: store) }
             } label: {
                 VStack(alignment: .leading, spacing: 9) {
-                    Group {
-                        if store.recallingSceneID == scene.actionID {
-                            ProgressView().tint(HauslichtPalette.sceneAccent)
-                        } else {
-                            Image(systemName: "play.fill")
-                                .font(.footnote.weight(.semibold))
+                    HStack {
+                        Group {
+                            if store.recallingSceneID == scene.actionID {
+                                ProgressView().tint(HauslichtPalette.sceneAccent)
+                            } else {
+                                Image(systemName: "play.fill")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(HauslichtPalette.sceneAccent)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(width: 20, height: 20, alignment: .leading)
+                        Spacer(minLength: 0)
+                        if isFavorite {
+                            Image(systemName: "star.fill")
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(HauslichtPalette.sceneAccent)
                                 .accessibilityHidden(true)
                         }
                     }
-                    .frame(width: 20, height: 20, alignment: .leading)
 
                     Text(scene.name)
                         .font(.headline)
@@ -522,6 +555,7 @@ private struct QuickSceneTile: View {
             .buttonStyle(.plain)
             .disabled(store.isLoading || !store.pendingIDs.isEmpty || store.recallingSceneID != nil)
             .accessibilityLabel("Szene \(scene.name) aktivieren")
+            .accessibilityValue(isFavorite ? "Favorit" : "")
             .accessibilityHint(scene.detail)
 
             Button(action: showDetails) {
@@ -572,14 +606,16 @@ private struct HauslichtSheet<Content: View>: View {
 @MainActor
 private struct SceneCatalogView: View {
     @ObservedObject var store: LightStore
+    @Binding var favoriteSceneIDs: [HauslichtScene.ID]
     @State private var search = ""
     @State private var room: String?
     @State private var provider: HauslichtScene.Provider?
     @Environment(\.dismiss) private var dismiss
 
-    init(store: LightStore, initialRoom: String?) {
+    init(store: LightStore, initialRoom: String?, favoriteSceneIDs: Binding<[HauslichtScene.ID]>) {
         self.store = store
         _room = State(initialValue: initialRoom)
+        _favoriteSceneIDs = favoriteSceneIDs
     }
 
     private var scenes: [HauslichtScene] {
@@ -632,7 +668,7 @@ private struct SceneCatalogView: View {
                 ForEach(displayedScenes) { scene in
                     NavigationLink {
                         ScrollView {
-                            SceneDetailView(store: store, scene: scene)
+                            SceneDetailView(store: store, scene: scene, favoriteSceneIDs: $favoriteSceneIDs)
                                 .frame(maxWidth: 620)
                                 .padding(20)
                                 .frame(maxWidth: .infinity)
@@ -641,9 +677,17 @@ private struct SceneCatalogView: View {
                         .navigationTitle("Szene")
                         .navigationBarTitleDisplayMode(.inline)
                     } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(scene.name).font(.headline)
-                            Text(scene.detail).font(.caption).foregroundStyle(HauslichtPalette.secondary)
+                        HStack {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(scene.name).font(.headline)
+                                Text(scene.detail).font(.caption).foregroundStyle(HauslichtPalette.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            if favoriteSceneIDs.contains(scene.id) {
+                                Image(systemName: "star.fill")
+                                    .foregroundStyle(HauslichtPalette.accent)
+                                    .accessibilityLabel("Favorit")
+                            }
                         }
                         .padding(.vertical, 4)
                     }
@@ -673,15 +717,41 @@ private struct SceneCatalogView: View {
 private struct SceneDetailView: View {
     @ObservedObject var store: LightStore
     let scene: HauslichtScene
+    @Binding var favoriteSceneIDs: [HauslichtScene.ID]
+
+    private var isFavorite: Bool { favoriteSceneIDs.contains(scene.id) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(scene.name)
-                .font(.system(.title, design: .serif).bold())
-                .foregroundStyle(HauslichtPalette.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text(scene.detail)
-                .foregroundStyle(HauslichtPalette.secondary)
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(scene.name)
+                        .font(.system(.title, design: .serif).bold())
+                        .foregroundStyle(HauslichtPalette.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(scene.detail)
+                        .foregroundStyle(HauslichtPalette.secondary)
+                }
+                Spacer(minLength: 0)
+                Button {
+                    if isFavorite {
+                        favoriteSceneIDs.removeAll { $0 == scene.id }
+                    } else {
+                        favoriteSceneIDs.insert(scene.id, at: 0)
+                    }
+                } label: {
+                    Image(systemName: isFavorite ? "star.fill" : "star")
+                        .font(.title3)
+                        .foregroundStyle(HauslichtPalette.accent)
+                        .frame(width: 44, height: 44)
+                        .background(HauslichtPalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12).strokeBorder(HauslichtPalette.line)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isFavorite ? "Aus Favoriten entfernen" : "Als Favorit markieren")
+            }
             Button {
                 Task { await scene.recall(using: store) }
             } label: {
