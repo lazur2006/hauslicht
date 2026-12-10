@@ -45,15 +45,16 @@ jobs:
       - name: Package and verify the IPA
         run: |
           app="$RUNNER_TEMP/hauslicht-build/Build/Products/Release-iphoneos/Hauslicht.app"
-          ipa="$GITHUB_WORKSPACE/Hauslicht.ipa"
+          ipa="$GITHUB_WORKSPACE/ray.ipa"
           staging="$(mktemp -d)"
 
           test -x "$app/Hauslicht"
           lipo "$app/Hauslicht" -verify_arch arm64
-          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = de.hauslicht.prototype
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = afterglow.ray
+          test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = ray
           if otool -L "$app/Hauslicht" | grep -q '/HomeKit.framework/' ||
              plutil -extract NSHomeKitUsageDescription raw "$app/Info.plist" >/dev/null 2>&1; then
-            echo "Hauslicht uses the direct Hue connection and must not link HomeKit." >&2
+            echo "ray uses the direct Hue connection and must not link HomeKit." >&2
             exit 1
           fi
 
@@ -63,9 +64,9 @@ jobs:
           unzip -tq "$ipa"
           shasum -a 256 "$ipa"
 
-      - name: Upload Hauslicht.ipa
+      - name: Upload ray.ipa
         uses: actions/upload-artifact@v7
         with:
-          path: Hauslicht.ipa
+          path: ray.ipa
           archive: false
           if-no-files-found: error

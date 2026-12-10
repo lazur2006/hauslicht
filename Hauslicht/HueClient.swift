@@ -70,7 +70,7 @@ struct HueClient: Sendable {
 
     func pair(host input: String) async throws -> HueConnection {
         let host = try Self.localHost(from: input)
-        let body = try JSONEncoder().encode(PairRequest(devicetype: "hauslicht#iphone"))
+        let body = try JSONEncoder().encode(PairRequest(devicetype: "ray#iphone"))
         let pairing = BridgeSession(host: host, certificateDigest: nil)
         let (data, certificateDigest) = try await request(.post, using: pairing, path: ["api"], body: body)
         let response = try JSONDecoder().decode([PairResponse].self, from: data)
@@ -666,7 +666,7 @@ enum HueError: LocalizedError, Equatable {
         case .linkButtonRequired:
             return "Drücke die Taste an der Hue Bridge und tippe dann erneut auf Verbinden."
         case .pairingRejected:
-            return "Die Hue Bridge konnte Hauslicht nicht koppeln. Prüfe die Bridge-Adresse."
+            return "Die Hue Bridge konnte ray nicht koppeln. Prüfe die Bridge-Adresse."
         case .certificateMismatch:
             return "Das Zertifikat der Hue Bridge konnte nicht bestätigt werden. Prüfe die Adresse und kopple die Bridge erneut."
         case .unreachable:

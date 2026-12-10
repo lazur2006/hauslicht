@@ -57,7 +57,7 @@ struct ContentView: View {
         TabView(selection: $tab) {
             NavigationStack {
                 overview
-                    .navigationTitle(selectedRoom ?? "Hauslicht")
+                    .navigationTitle(selectedRoom ?? "ray")
                     .toolbar {
                         ToolbarItemGroup(placement: .topBarTrailing) {
                             if !rooms.isEmpty {
@@ -941,7 +941,7 @@ private struct ConnectionView: View {
             if let discoveredAddress = await HueDiscovery.findBridge() {
                 address = discoveredAddress
             } else {
-                connectionError = "Keine Hue Bridge gefunden. Prüfe das WLAN und erlaube Hauslicht den Zugriff aufs lokale Netzwerk. Du kannst die Adresse auch manuell eingeben."
+                connectionError = "Keine Hue Bridge gefunden. Prüfe das WLAN und erlaube ray den Zugriff aufs lokale Netzwerk. Du kannst die Adresse auch manuell eingeben."
             }
         }
     }

@@ -57,7 +57,7 @@ final class LightStore: ObservableObject {
     @Published private(set) var recallingSceneID: String?
 
     private let hueClient = HueClient()
-    private let sceneLog = Logger(subsystem: "de.hauslicht.prototype", category: "HueScenes")
+    private let sceneLog = Logger(subsystem: "afterglow.ray", category: "HueScenes")
     private var connection: HueConnection?
     private var connectionID = UUID()
     private var lightRevision = UUID()
@@ -402,7 +402,7 @@ final class LightStore: ObservableObject {
                     let suffix = SHA256.hash(data: Data(lightIDs.sorted().joined().utf8)).prefix(3)
                         .map { String(format: "%02x", $0) }.joined()
                     group = try await hueClient.createSceneZone(
-                        name: "Hauslicht · \(lightIDs.count) · \(suffix)", lightIDs: lightIDs, at: connection
+                        name: "ray · \(lightIDs.count) · \(suffix)", lightIDs: lightIDs, at: connection
                     )
                     guard !Task.isCancelled, connectionID == currentID else { return }
                     sceneGroups.append(group)
@@ -629,7 +629,7 @@ private enum OwnSceneError: LocalizedError {
         case .keychain:
             "Die Hue-Zugangsdaten konnten im iPhone-Schlüsselbund nicht geändert werden."
         case .bridgeRequired:
-            "Verbinde Hauslicht mit deiner Hue Bridge."
+            "Verbinde ray mit deiner Hue Bridge."
         case .busy:
             "Warte, bis die aktuelle Hue-Aktion abgeschlossen ist."
         case .nameRequired:

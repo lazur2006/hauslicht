@@ -3,7 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>Hauslicht</string>
+	<string>ray</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -46,6 +48,6 @@
 		<string>_hue._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Hauslicht benötigt Zugriff auf dein lokales Netzwerk, um deine Hue Bridge zu finden und deine Geräte zu steuern.</string>
+	<string>ray benötigt Zugriff auf dein lokales Netzwerk, um deine Hue Bridge zu finden und deine Geräte zu steuern.</string>
 </dict>
 </plist>
