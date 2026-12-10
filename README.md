@@ -4,14 +4,19 @@ Hauslicht ist ein nativer iPhone-Prototyp zur Lichtsteuerung. Die App startet mi
 
 ## Auf dem iPhone testen
 
-Du brauchst einen Mac mit Xcode, das die iOS-Version deines iPhones unterstützt, und ein iPhone mit iOS 17 oder neuer. Ein kostenloser Apple Account genügt für den Test per Xcode.
+Du brauchst ein iPhone mit iOS 17 oder neuer, einen Mac oder Windows-PC und einen Apple Account. Ein kostenloser Apple Account genügt. GitHub Actions baut eine unsignierte IPA, die du vor der Installation mit deinem Apple Account signierst.
 
-1. Entpacke die heruntergeladene ZIP-Datei oder klone das Projekt von GitHub. Öffne `Hauslicht.xcodeproj` in Xcode.
-2. Melde dich in **Xcode → Settings → Apple Accounts** mit deinem Apple Account an. Wähle im Projekt das Target **Hauslicht**, aktiviere unter **Signing & Capabilities** die Option **Automatically manage signing** und wähle dein **Personal Team**. Falls Xcode meldet, dass die Bundle-ID vergeben ist, ändere sie in eine eindeutige ID, etwa `de.deinname.hauslicht`.
-3. Verbinde das iPhone per USB mit dem Mac, entsperre es und bestätige bei Bedarf **Diesem Computer vertrauen**. Wenn Xcode den Entwicklermodus verlangt, aktiviere ihn auf dem iPhone unter **Einstellungen → Datenschutz & Sicherheit → Entwicklermodus**, starte es neu und bestätige die Aktivierung.
-4. Wähle oben in Xcode das iPhone als Ziel für **Hauslicht** und drücke **⌘R**. Im Demo-Modus kannst du sofort ein Licht einschalten, den Regler bewegen und **Helligkeit übernehmen** antippen.
+1. Melde dich auf GitHub an. Öffne im Repository **Actions → Build iPhone IPA** und wähle den neuesten erfolgreichen Lauf. Lade unter **Artifacts** die Datei `Hauslicht.ipa` herunter. [GitHub zum Download von Build-Artefakten](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+2. Installiere Sideloadly auf deinem Computer. Unter Windows benötigt Sideloadly die auf der Downloadseite verlinkten Versionen von iTunes und iCloud. [Sideloadly herunterladen](https://sideloadly.io/index.html)
+3. Verbinde das entsperrte iPhone per USB und bestätige bei Bedarf **Diesem Computer vertrauen**. Wähle das iPhone in Sideloadly, ziehe `Hauslicht.ipa` in das Fenster, gib deinen Apple Account an und starte die Installation. Folge den Anmeldeaufforderungen in Sideloadly.
+4. Aktiviere auf dem iPhone **Einstellungen → Datenschutz & Sicherheit → Entwicklermodus**, starte das iPhone neu und bestätige die Aktivierung. Falls iOS beim Öffnen meldet, dass es dem Entwickler nicht vertraut, wähle unter **Einstellungen → Allgemein → VPN und Geräteverwaltung** dein Entwicklerprofil aus und bestätige das Vertrauen. [Apple zum Entwicklermodus](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) · [Sideloadly-FAQ](https://sideloadly.io/faq.html)
+5. Öffne **Hauslicht**. Im Demo-Modus kannst du ein Licht einschalten, den Regler bewegen und **Helligkeit übernehmen** antippen.
 
-Mit dem Personal Team läuft das Bereitstellungsprofil nach sieben Tagen ab. Starte die App dann erneut über Xcode, um sie neu zu installieren. [Apple zur Geräteinstallation](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices) · [Apple zum Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account/)
+Mit dem kostenlosen Apple Account ist die Signatur sieben Tage gültig. Danach kannst du dieselbe IPA mit demselben Account erneut signieren und installieren. [Sideloadly zur Gültigkeit](https://sideloadly.io/faq.html)
+
+### Alternative mit Xcode auf dem Mac
+
+Öffne `Hauslicht.xcodeproj` in einer Xcode-Version, die dein iPhone unterstützt. Melde dich in **Xcode → Settings → Apple Accounts** an. Wähle im Target **Hauslicht** unter **Signing & Capabilities** dein **Personal Team** und aktiviere **Automatically manage signing**. Falls die Bundle-ID schon vergeben ist, ersetze sie durch eine eigene. Verbinde dein iPhone, wähle es in Xcode als Ziel, aktiviere bei Bedarf den Entwicklermodus und drücke **⌘R**. [Apple zur Geräteinstallation](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
 
 ## Echte Hue-Lampen steuern
 
