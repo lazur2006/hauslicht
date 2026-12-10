@@ -12,7 +12,7 @@
 		</dict>
 		<dict>
 			<key>INAlternativeAppName</key>
-			<string>Raye</string>
+			<string>$(RAY_SIRI_SECONDARY_ALIAS)</string>
 		</dict>
 		<dict>
 			<key>INAlternativeAppName</key>
