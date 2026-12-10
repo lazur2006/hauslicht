@@ -13,7 +13,7 @@ permissions:
 
 concurrency:
   group: device-build
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -106,7 +106,7 @@ jobs:
           mkdir -p "$profile_dir"
           cp "$profile" "$profile_dir/$profile_uuid.mobileprovision"
 
-      - name: Archive, export, and encrypt the signed IPA
+      - name: Build, package, and encrypt the signed IPA
         env:
           AGE_RECIPIENT: ${{ inputs.age_recipient }}
         run: |
@@ -115,33 +115,28 @@ jobs:
           profile_plist="$signing_dir/profile.plist"
           profile_uuid="$(plutil -extract UUID raw "$profile_plist")"
           team="$(plutil -extract TeamIdentifier.0 raw "$profile_plist")"
-          archive="$signing_dir/Hauslicht.xcarchive"
+          derived_data="$signing_dir/DerivedData"
 
           xcodebuild -version
-          xcodebuild -help > "$signing_dir/xcodebuild-help.log" 2>&1 || true
-          if ! grep -q 'release-testing' "$signing_dir/xcodebuild-help.log"; then
-            echo 'This Xcode does not support Release Testing export.' >&2
-            exit 1
-          fi
-
-          if ! xcodebuild archive \
+          if ! xcodebuild build \
             -project Hauslicht.xcodeproj \
             -scheme Hauslicht \
-            -configuration Release \
+            -configuration Debug \
             -destination 'generic/platform=iOS' \
-            -archivePath "$archive" \
-            -derivedDataPath "$signing_dir/DerivedData" \
+            -derivedDataPath "$derived_data" \
+            ENABLE_DEBUG_DYLIB=NO \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY='Apple Distribution' \
             DEVELOPMENT_TEAM="$team" \
             PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" \
-            PROVISIONING_PROFILE_SPECIFIER="$profile_uuid" > "$signing_dir/archive.log" 2>&1; then
-            echo 'Xcode could not compile or sign the iPhone archive.' >&2
-            grep -E '^.+\.swift:[0-9]+:[0-9]+: error:' "$signing_dir/archive.log" || true
+            PROVISIONING_PROFILE_SPECIFIER="$profile_uuid" > "$signing_dir/build.log" 2>&1; then
+            echo 'Xcode could not compile or sign the iPhone app.' >&2
+            grep -E '^.+\.swift:[0-9]+:[0-9]+: error:' "$signing_dir/build.log" || true
             exit 1
           fi
 
-          app="$archive/Products/Applications/Hauslicht.app"
+          app="$derived_data/Build/Products/Debug-iphoneos/Hauslicht.app"
+          lipo "$app/Hauslicht" -verify_arch arm64
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = "$BUNDLE_ID"
           test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = ray
           codesign --verify --strict "$app"
@@ -152,44 +147,14 @@ jobs:
             exit 1
           fi
 
-          export_options="$signing_dir/ExportOptions.plist"
-          python3 - "$export_options" "$team" "$BUNDLE_ID" "$profile_uuid" <<'PY'
-          import plistlib
-          import sys
-
-          path, team, bundle_id, profile = sys.argv[1:]
-          with open(path, "wb") as options:
-              plistlib.dump({
-                  "method": "release-testing",
-                  "destination": "export",
-                  "signingStyle": "manual",
-                  "signingCertificate": "Apple Distribution",
-                  "teamID": team,
-                  "provisioningProfiles": {bundle_id: profile},
-                  "manageAppVersionAndBuildNumber": False,
-              }, options)
-          PY
-
-          if ! xcodebuild -exportArchive \
-            -archivePath "$archive" \
-            -exportOptionsPlist "$export_options" \
-            -exportPath "$signing_dir/export" > "$signing_dir/export.log" 2>&1; then
-            echo 'Xcode could not export a signed Release Testing IPA.' >&2
-            exit 1
-          fi
-
-          shopt -s nullglob
-          ipas=("$signing_dir/export/"*.ipa)
-          if (( ${#ipas[@]} != 1 )); then
-            echo 'Expected exactly one exported iPhone IPA.' >&2
-            exit 1
-          fi
-          ipa="${ipas[0]}"
+          mkdir -p "$signing_dir/Payload"
+          ditto "$app" "$signing_dir/Payload/Hauslicht.app"
+          ipa="$signing_dir/ray.ipa"
+          ditto -c -k --norsrc --keepParent "$signing_dir/Payload" "$ipa"
           unzip -tq "$ipa" >/dev/null
-          unzip -p "$ipa" Payload/Hauslicht.app/embedded.mobileprovision > "$signing_dir/exported.mobileprovision"
-          security cms -D -i "$signing_dir/exported.mobileprovision" -o "$signing_dir/exported-profile.plist"
-          if [[ "$(plutil -extract UUID raw "$signing_dir/exported-profile.plist")" != "$profile_uuid" ]]; then
-            echo 'The exported IPA uses a different provisioning profile.' >&2
+          unzip -p "$ipa" Payload/Hauslicht.app/embedded.mobileprovision > "$signing_dir/embedded.mobileprovision"
+          if ! cmp -s "$signing_dir/embedded.mobileprovision" "$signing_dir/ad-hoc.mobileprovision"; then
+            echo 'The IPA does not contain the expected provisioning profile.' >&2
             exit 1
           fi
           age --encrypt --recipient "$AGE_RECIPIENT" --output "$RUNNER_TEMP/ray-device.ipa.age" "$ipa"

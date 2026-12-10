@@ -6,13 +6,13 @@ Die Navigation nutzt native SwiftUI-Komponenten und übernimmt unter iOS 26 oder
 
 ## Entwicklung unter Linux
 
-Im Branch `ray-testflight` baut und signiert GitHub Actions den aktuellen Commit. Das lokale Skript lädt das verschlüsselte Paket herunter, installiert es per USB und prüft die installierte Version. Verbinde dazu das entsperrte iPhone mit dem Rechner.
+Im Branch `ray-testflight` baut und signiert GitHub Actions den aktuellen Commit als Entwicklungsbuild. Das lokale Skript lädt das verschlüsselte Paket herunter, installiert es per USB und prüft die installierte Version. Verbinde das entsperrte iPhone mit dem Rechner und lass zur Installation den Home-Bildschirm sichtbar.
 
 ```bash
 ./scripts/install-device-build
 ```
 
-Auf Linux braucht das Skript Bash, `git`, ein angemeldetes `gh`, `jq`, `age` mit `age-keygen`, Python 3 und `pymobiledevice3`. Das iPhone muss im Apple-Developer-Team registriert und im Ad-Hoc-Profil des GitHub-Environments `device-build` enthalten sein. [Apple zur Ad-Hoc-Signierung](https://developer.apple.com/help/account/provisioning-profiles/create-an-ad-hoc-provisioning-profile)
+Auf Linux braucht das Skript Bash, `git`, ein angemeldetes `gh`, `jq`, `age` mit `age-keygen`, Python 3 und eine aktuelle Version von `pymobiledevice3` mit `apps install --streaming`. Das iPhone muss im Apple-Developer-Team registriert und im Ad-Hoc-Profil des GitHub-Environments `device-build` enthalten sein. [Apple zur Ad-Hoc-Signierung](https://developer.apple.com/help/account/provisioning-profiles/create-an-ad-hoc-provisioning-profile)
 
 ## Auf dem iPhone testen
 

@@ -137,14 +137,19 @@ PY
 current_device=$(usb_device) || fail 'Reconnect exactly one iPhone over USB.'
 [[ $current_device == "$device" ]] || fail 'Reconnect the same iPhone that was connected before the build.'
 export PYMOBILEDEVICE3_UDID="$device"
-if ! timeout 120s "$device_cli" apps install "$ipa" >/dev/null 2>&1; then
-    fail 'USB installation failed. Unlock the iPhone, verify it trusts this computer and check the device provisioning profile.'
+printf 'ray: installing over USB. Keep the iPhone unlocked and on its Home Screen.\n'
+if ! timeout 120s "$device_cli" apps install --streaming "$ipa" > "$scratch/install.log" 2>&1; then
+    if grep -q 'IXErrorDomain Code=48' "$scratch/install.log"; then
+        fail 'iOS is already coordinating an installation. Wait for any TestFlight update to finish and try again.'
+    fi
+    fail 'USB installation failed. Make sure the iPhone is unlocked, shows its Home Screen and trusts this computer.'
 fi
 
 for attempt in {1..5}; do
     installed=$(timeout 10s "$device_cli" apps query "$bundle_id" 2>/dev/null || true)
     if jq -e --arg bundle "$bundle_id" --argjson expected "$expected" \
-        '.[$bundle] | {CFBundleIdentifier, CFBundleShortVersionString, CFBundleVersion} == $expected' \
+        '.[$bundle] | ((.SignerIdentity // "") | startswith("Apple Distribution:")) and
+            ({CFBundleIdentifier, CFBundleShortVersionString, CFBundleVersion} == $expected)' \
         <<< "$installed" >/dev/null; then
         version=$(jq -r '.CFBundleShortVersionString + " (" + .CFBundleVersion + ")"' <<< "$expected")
         printf 'ray: installed and verified %s %s\n' "$bundle_id" "$version"
