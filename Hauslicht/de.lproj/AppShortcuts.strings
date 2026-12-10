@@ -1,8 +1,10 @@
 "Set the ${scene} lighting scene in ${applicationName}" = "Aktiviere die Lichtszene ${scene} mit ${applicationName}";
 "Choose a lighting scene in ${applicationName}" = "Wähle eine Lichtszene mit ${applicationName}";
+"Activate ${scene} using ${applicationName}" = "Aktiviere ${scene} über ${applicationName}";
 "Activate ${scene} with ${applicationName}" = "Aktiviere ${scene} mit ${applicationName}";
 "${scene} in ${applicationName}" = "${scene} in ${applicationName}";
 "Start ${scene} with ${applicationName}" = "Starte ${scene} mit ${applicationName}";
 "Start a scene with ${applicationName}" = "Starte eine Szene mit ${applicationName}";
+"Turn off all lights using ${applicationName}" = "Schalte alle Lampen über ${applicationName} aus";
 "Turn off all lights with ${applicationName}" = "Schalte alle Lampen mit ${applicationName} aus";
 "Turn off all lights in ${applicationName}" = "Schalte alle Lampen in ${applicationName} aus";

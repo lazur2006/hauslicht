@@ -108,6 +108,7 @@ struct RayAppShortcuts: AppShortcutsProvider {
             phrases: [
                 "Set the \(\.$scene) lighting scene in \(.applicationName)",
                 "Choose a lighting scene in \(.applicationName)",
+                "Activate \(\.$scene) using \(.applicationName)",
                 "Activate \(\.$scene) with \(.applicationName)",
                 "\(\.$scene) in \(.applicationName)",
                 "Start \(\.$scene) with \(.applicationName)",
@@ -119,6 +120,7 @@ struct RayAppShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: TurnOffRayLightsIntent(),
             phrases: [
+                "Turn off all lights using \(.applicationName)",
                 "Turn off all lights with \(.applicationName)",
                 "Turn off all lights in \(.applicationName)"
             ],
