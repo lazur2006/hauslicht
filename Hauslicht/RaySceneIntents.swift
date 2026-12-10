@@ -84,6 +84,8 @@ struct RayAppShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: StartRaySceneIntent(),
             phrases: [
+                "Set the \(\.$scene) lighting scene in \(.applicationName)",
+                "Choose a lighting scene in \(.applicationName)",
                 "Start \(\.$scene) with \(.applicationName)",
                 "Start a scene with \(.applicationName)"
             ],
