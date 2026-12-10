@@ -1,83 +1,120 @@
 import SwiftUI
+import UIKit
 
 @MainActor
 struct ContentView: View {
     @ObservedObject var store: LightStore
-    @State private var showsConnection = false
-    @State private var hueSection: HueSection = .lights
     @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedRoom: String?
+    @State private var expandedLightID: Light.ID?
+    @State private var sheet: Sheet?
 
-    private let accent = Color(red: 0.94, green: 0.68, blue: 0.36)
+    private enum Sheet: Identifiable {
+        case connection, sceneCatalog, accessories
+        case sceneDetails(HauslichtScene)
 
-    private enum HueSection: String, CaseIterable, Hashable {
-        case lights = "Lampen"
-        case scenes = "Szenen"
-        case devices = "Zubehör"
+        var id: String {
+            switch self {
+            case .connection: "connection"
+            case .sceneCatalog: "scenes"
+            case .accessories: "accessories"
+            case .sceneDetails(let scene): "scene-\(scene.id)"
+            }
+        }
+    }
+
+    private var scenes: [HauslichtScene] {
+        HauslichtScene.all(in: store)
+    }
+
+    private var rooms: [String] {
+        Set(store.lights.compactMap(\.roomName) + store.homeScenes.flatMap(\.roomNames))
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    private var visibleLights: [Light] {
+        guard let selectedRoom else { return store.lights }
+        return store.lights.filter { $0.roomName == selectedRoom }
+    }
+
+    private var visibleScenes: [HauslichtScene] {
+        guard let selectedRoom else { return scenes }
+        return scenes.filter { $0.rooms.contains(selectedRoom) }
+    }
+
+    private var connectionLabel: (title: String, icon: String) {
+        switch store.mode {
+        case .demo: ("Demomodus", "sparkles")
+        case .connected: ("Home Assistant", "network")
+        case .hueBridge: ("Philips Hue", "dot.radiowaves.left.and.right")
+        }
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    overview
-
+                VStack(alignment: .leading, spacing: 26) {
+                    heading
                     if let message = store.errorMessage {
-                        Label(message, systemImage: "exclamationmark.circle")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(16)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                            .accessibilityAddTraits(.updatesFrequently)
+                        HauslichtMessage(message: message)
                     }
-
-                    if store.mode == .hueBridge {
-                        Picker("Hue-Bereich", selection: $hueSection) {
-                            ForEach(HueSection.allCases, id: \.self) { section in
-                                Text(section.rawValue).tag(section)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-
-                        switch hueSection {
-                        case .lights:
-                            lightsSection
-                        case .scenes:
-                            scenesSection
-                        case .devices:
-                            devicesSection
-                        }
-                    } else {
-                        lightsSection
+                    if !rooms.isEmpty {
+                        roomSelector
+                    }
+                    quickScenes
+                    lights
+                    if !store.devices.isEmpty {
+                        accessoriesButton
                     }
                 }
-                .frame(maxWidth: 560)
-                .padding(.horizontal, 20)
-                .padding(.top, 12)
+                .frame(maxWidth: 620)
+                .padding(.horizontal, 22)
+                .padding(.top, 16)
                 .padding(.bottom, 28)
                 .frame(maxWidth: .infinity)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
+            .background(HauslichtPalette.canvas.ignoresSafeArea())
             .refreshable { await store.reload() }
-            .navigationTitle("Hauslicht")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showsConnection = true
-                    } label: {
-                        Label("Verbindung", systemImage: "gearshape")
-                            .labelStyle(.iconOnly)
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(item: $sheet) { sheet in
+                switch sheet {
+                case .connection:
+                    ConnectionView(store: store)
+                case .sceneCatalog:
+                    SceneCatalogView(store: store, initialRoom: selectedRoom)
+                case .sceneDetails(let scene):
+                    HauslichtSheet(title: "Szene") {
+                        SceneDetailView(store: store, scene: scene)
                     }
-                    .accessibilityLabel("Verbindung einstellen")
+                case .accessories:
+                    HauslichtSheet(title: "Zubehör") {
+                        ForEach(store.devices) { device in
+                            let details = [device.kind, device.model].compactMap { $0 }.joined(separator: " · ")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(device.name).font(.headline)
+                                if !details.isEmpty {
+                                    Text(details).font(.subheadline).foregroundStyle(HauslichtPalette.secondary)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .background(HauslichtPalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
                 }
-            }
-            .sheet(isPresented: $showsConnection) {
-                ConnectionView(store: store)
             }
         }
         .task { await store.reload() }
-        .onChange(of: store.connectionURL) { _, _ in hueSection = .lights }
+        .onChange(of: store.connectionURL) { _, _ in
+            selectedRoom = nil
+            expandedLightID = nil
+        }
+        .onChange(of: rooms) { _, names in
+            if let selectedRoom, !names.contains(selectedRoom) {
+                self.selectedRoom = nil
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await store.reload() }
@@ -85,270 +122,772 @@ struct ContentView: View {
         }
     }
 
-    private var connectionLabel: (title: String, icon: String) {
-        switch store.mode {
-        case .demo: ("Demomodus", "sparkles")
-        case .connected: ("Home Assistant", "house")
-        case .hueBridge: ("Philips Hue", "lightbulb.fill")
-        }
-    }
-
-    private var overview: some View {
+    private var heading: some View {
         let switchedOn = store.lights.filter { $0.isAvailable && $0.isOn }.count
 
-        return VStack(alignment: .leading, spacing: 13) {
-            Label(connectionLabel.title, systemImage: connectionLabel.icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(accent)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Hauslicht")
+                        .font(.system(.largeTitle, design: .serif).bold())
+                        .foregroundStyle(HauslichtPalette.ink)
+                        .accessibilityAddTraits(.isHeader)
 
-            Text("Zuhause")
-                .font(.largeTitle.bold())
-                .accessibilityAddTraits(.isHeader)
+                    Label(connectionLabel.title, systemImage: connectionLabel.icon)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(HauslichtPalette.secondary)
+                }
 
-            if store.lights.isEmpty && store.isLoading {
-                ProgressView(store.mode == .hueBridge ? "Hue-Geräte werden geladen …" : "Lampen werden geladen …")
-                    .tint(accent)
-            } else if !store.lights.isEmpty {
-                Text(switchedOn == 1 ? "1 Lampe eingeschaltet" : "\(switchedOn) Lampen eingeschaltet")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.82))
+                Spacer()
+
+                Button {
+                    sheet = .connection
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.title3)
+                        .frame(width: 46, height: 46)
+                        .foregroundStyle(HauslichtPalette.accent)
+                        .background(HauslichtPalette.surface, in: RoundedRectangle(cornerRadius: 13))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 13).strokeBorder(HauslichtPalette.line)
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Verbindung einstellen")
             }
 
             if store.mode == .demo {
                 Button {
-                    showsConnection = true
+                    sheet = .connection
                 } label: {
-                    Label("Geräte verbinden", systemImage: "arrow.right")
+                    Label("Geräte verbinden", systemImage: "link")
                         .font(.subheadline.weight(.semibold))
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(accent)
+                .foregroundStyle(HauslichtPalette.accent)
+            } else if store.isLoading && store.lights.isEmpty {
+                ProgressView("Lade Geräte …")
+                    .font(.subheadline)
+            } else if !store.lights.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "lightbulb.fill")
+                        .accessibilityHidden(true)
+                    Text(switchedOn == 1 ? "1 Lampe an" : "\(switchedOn) Lampen an")
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(HauslichtPalette.accent)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(24)
-        .foregroundStyle(.white)
-        .background(
-            LinearGradient(
-                colors: [Color(red: 0.20, green: 0.15, blue: 0.12), Color(red: 0.09, green: 0.10, blue: 0.12)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ),
-            in: RoundedRectangle(cornerRadius: 24)
-        )
+        .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder private var lightsSection: some View {
-        if store.lights.isEmpty {
-            if !store.isLoading {
-                if store.errorMessage == nil {
-                    let description = store.mode == .hueBridge
-                        ? "Die Hue Bridge meldet keine Lampen."
-                        : "Prüfe, ob deine Lampen in Home Assistant verfügbar sind."
-                    ContentUnavailableView("Keine Lampen gefunden", systemImage: "lightbulb", description: Text(description))
-                }
-                Button {
-                    Task { await store.reload() }
-                } label: {
-                    Label("Lampen neu laden", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-            }
-        } else {
-            if store.mode != .hueBridge {
-                Text("Lampen")
-                    .font(.title2.bold())
-                    .accessibilityAddTraits(.isHeader)
-            }
-
-            LazyVStack(spacing: 12) {
-                ForEach(store.lights) { light in
-                    LightCard(
-                        light: light,
-                        isPending: store.isLoading || store.pendingIDs.contains(light.id) || store.recallingSceneID != nil,
-                        setPower: { await store.setPower(light, on: $0) },
-                        setBrightness: { await store.setBrightness(light, percent: $0) }
-                    )
+    private var roomSelector: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HauslichtHeading(title: "Räume")
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    roomButton("Alle Räume", room: nil)
+                    ForEach(rooms, id: \.self) { room in
+                        roomButton(room, room: room)
+                    }
                 }
             }
-            .id(store.connectionURL)
+            .scrollIndicators(.hidden)
         }
     }
 
-    @ViewBuilder private var scenesSection: some View {
-        if store.scenes.isEmpty {
-            if !store.isLoading && store.errorMessage == nil {
-                ContentUnavailableView(
-                    "Keine Szenen gefunden",
-                    systemImage: "sparkles",
-                    description: Text("Auf der Hue Bridge sind keine Szenen gespeichert.")
-                )
-            }
-        } else {
-            LazyVStack(spacing: 12) {
-                ForEach(store.scenes) { scene in
+    private func roomButton(_ title: String, room: String?) -> some View {
+        let isSelected = selectedRoom == room
+        return Button {
+            selectedRoom = room
+            expandedLightID = nil
+        } label: {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .foregroundStyle(isSelected ? HauslichtPalette.onSelection : HauslichtPalette.ink)
+                .background(isSelected ? HauslichtPalette.selection : HauslichtPalette.surface,
+                            in: RoundedRectangle(cornerRadius: 11))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 11)
+                        .strokeBorder(isSelected ? Color.clear : HauslichtPalette.line)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var quickScenes: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                HauslichtHeading(title: "Szenen")
+                Spacer()
+                if !scenes.isEmpty {
                     Button {
-                        Task { await store.recall(scene) }
+                        sheet = .sceneCatalog
                     } label: {
-                        HStack(spacing: 12) {
-                            HueItemLabel(name: scene.name, detail: scene.groupName, icon: "sparkles")
-                            Spacer(minLength: 0)
-                            if store.recallingSceneID == scene.id {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "play.fill")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Color.brown)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .padding(16)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 19))
-                        .contentShape(RoundedRectangle(cornerRadius: 19))
+                        Label("Alle Szenen", systemImage: "arrow.up.right")
+                            .font(.subheadline.weight(.semibold))
+                            .labelStyle(.titleAndIcon)
+                            .frame(minHeight: 44)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Aktiviert diese Szene auf der Hue Bridge.")
-                    .disabled(store.isLoading || !store.pendingIDs.isEmpty || store.recallingSceneID != nil)
+                    .foregroundStyle(HauslichtPalette.accent)
                 }
+            }
+
+            if store.appleHomeAccess != .authorized {
+                AppleHomeConnectionControl(store: store)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(HauslichtPalette.surface, in: RoundedRectangle(cornerRadius: 12))
+                    .tint(HauslichtPalette.accent)
+            }
+
+            if scenes.isEmpty && store.appleHomeAccess == .authorized {
+                Text("In Apple Home sind keine Szenen verfügbar.")
+                    .font(.subheadline)
+                    .foregroundStyle(HauslichtPalette.secondary)
+            } else if visibleScenes.isEmpty && !scenes.isEmpty {
+                Text("Für diesen Raum ist keine Szene hinterlegt.")
+                    .font(.subheadline)
+                    .foregroundStyle(HauslichtPalette.secondary)
+            } else if !visibleScenes.isEmpty {
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(visibleScenes.prefix(8)) { scene in
+                            QuickSceneTile(store: store, scene: scene) {
+                                sheet = .sceneDetails(scene)
+                            }
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
             }
         }
     }
 
-    @ViewBuilder private var devicesSection: some View {
-        if store.devices.isEmpty {
-            if !store.isLoading && store.errorMessage == nil {
-                ContentUnavailableView("Kein Zubehör gefunden", systemImage: "dot.radiowaves.left.and.right")
-            }
-        } else {
-            LazyVStack(spacing: 12) {
-                ForEach(store.devices) { device in
-                    let details = [device.kind, device.model].compactMap { $0 }.joined(separator: " · ")
-                    HueItemLabel(name: device.name, detail: details.isEmpty ? nil : details, icon: "dot.radiowaves.left.and.right")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 19))
-                        .accessibilityElement(children: .combine)
+    private var lights: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HauslichtHeading(title: "Lampen")
+            if !visibleLights.isEmpty {
+                LazyVStack(spacing: 0) {
+                    ForEach(visibleLights) { light in
+                        if light.id != visibleLights.first?.id {
+                            Divider().overlay(HauslichtPalette.line).padding(.leading, 52)
+                        }
+                        LightRow(
+                            light: light,
+                            roomName: selectedRoom == nil ? light.roomName : nil,
+                            isPending: store.isLoading || store.pendingIDs.contains(light.id) || store.recallingSceneID != nil,
+                            isExpanded: expandedLightID == light.id,
+                            toggleDetails: { expandedLightID = expandedLightID == light.id ? nil : light.id },
+                            setPower: { await store.setPower(light, on: $0) },
+                            setBrightness: { await store.setBrightness(light, percent: $0) }
+                        )
+                    }
                 }
+                .background(HauslichtPalette.surface, in: RoundedRectangle(cornerRadius: 15))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 15).strokeBorder(HauslichtPalette.line)
+                }
+                .id(store.connectionURL)
+            } else if !store.isLoading {
+                ContentUnavailableView(
+                    selectedRoom == nil ? "Keine Lampen gefunden" : "Keine Lampen in diesem Raum",
+                    systemImage: "lightbulb"
+                )
             }
         }
+    }
+
+    private var accessoriesButton: some View {
+        Button {
+            sheet = .accessories
+        } label: {
+            HStack(spacing: 12) {
+                Label("Zubehör", systemImage: "dot.radiowaves.left.and.right")
+                    .font(.headline)
+                Spacer()
+                Text(store.devices.count, format: .number)
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .padding(14)
+            .frame(minHeight: 54)
+            .foregroundStyle(HauslichtPalette.ink)
+            .background(HauslichtPalette.surface, in: RoundedRectangle(cornerRadius: 13))
+            .overlay {
+                RoundedRectangle(cornerRadius: 13).strokeBorder(HauslichtPalette.line)
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 
-private struct HueItemLabel: View {
-    let name: String
-    let detail: String?
-    let icon: String
+private enum HauslichtPalette {
+    static let canvas = adaptive(0xEEF3EF, 0x101A1D)
+    static let surface = adaptive(0xFAFCFA, 0x18272A)
+    static let ink = adaptive(0x152F2A, 0xEBF6EE)
+    static let secondary = adaptive(0x465F57, 0xB0C7BD)
+    static let line = adaptive(0xCEDCD3, 0x35504B)
+    static let accent = adaptive(0x235C4C, 0x9DE1C1)
+    static let selection = adaptive(0x24594A, 0x9DE1C1)
+    static let onSelection = adaptive(0xFFFFFF, 0x172E29)
+    static let accentWash = adaptive(0xE2F2E8, 0x254437)
+    static let scene = rgb(0x183E39)
+    static let sceneAccent = rgb(0xF5D798)
+
+    private static func adaptive(_ light: UInt32, _ dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            color(traits.userInterfaceStyle == .dark ? dark : light)
+        })
+    }
+
+    private static func rgb(_ hex: UInt32) -> Color {
+        Color(uiColor: color(hex))
+    }
+
+    private static func color(_ hex: UInt32) -> UIColor {
+        UIColor(
+            red: CGFloat((hex >> 16) & 255) / 255,
+            green: CGFloat((hex >> 8) & 255) / 255,
+            blue: CGFloat(hex & 255) / 255,
+            alpha: 1
+        )
+    }
+}
+
+private struct HauslichtHeading: View {
+    let title: String
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 20, weight: .medium))
-                .frame(width: 44, height: 44)
-                .foregroundStyle(Color.brown)
-                .background(Color.brown.opacity(0.13), in: RoundedRectangle(cornerRadius: 13))
-                .accessibilityHidden(true)
+        Text(title)
+            .font(.system(.title2, design: .serif).bold())
+            .foregroundStyle(HauslichtPalette.ink)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.headline)
-                if let detail {
-                    Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .multilineTextAlignment(.leading)
+private struct HauslichtMessage: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.circle")
+            .font(.subheadline)
+            .foregroundStyle(HauslichtPalette.ink)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(HauslichtPalette.accentWash, in: RoundedRectangle(cornerRadius: 12))
+            .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+private enum HauslichtScene: Identifiable {
+    enum Provider: String, CaseIterable, Hashable {
+        case appleHome = "Apple Home"
+        case hue = "Philips Hue"
+    }
+
+    case appleHome(AppleHomeScene)
+    case hue(HueScene)
+
+    var provider: Provider {
+        switch self {
+        case .appleHome: .appleHome
+        case .hue: .hue
+        }
+    }
+
+    var id: String { "\(provider.rawValue)-\(actionID)" }
+
+    var actionID: String {
+        switch self {
+        case .appleHome(let scene): scene.id
+        case .hue(let scene): scene.id
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .appleHome(let scene): scene.name
+        case .hue(let scene): scene.name
+        }
+    }
+
+    var rooms: [String] {
+        switch self {
+        case .appleHome(let scene): scene.roomNames
+        case .hue(let scene): scene.groupName.map { [$0] } ?? []
+        }
+    }
+
+    var detail: String {
+        let group: String?
+        switch self {
+        case .appleHome(let scene):
+            let roomLabel = scene.groupName ?? (scene.roomNames.count > 1 ? "\(scene.roomNames.count) Räume" : nil)
+            group = [scene.homeName, roomLabel].compactMap { $0 }.joined(separator: " · ")
+        case .hue(let scene):
+            group = scene.groupName
+        }
+        return [provider.rawValue, group].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    @MainActor static func all(in store: LightStore) -> [Self] {
+        store.homeScenes.map(Self.appleHome) + store.scenes.map(Self.hue)
+    }
+
+    @MainActor func recall(using store: LightStore) async {
+        switch self {
+        case .appleHome(let scene): await store.recall(scene)
+        case .hue(let scene): await store.recall(scene)
         }
     }
 }
 
 @MainActor
-private struct LightCard: View {
+private struct AppleHomeConnectionControl: View {
+    @ObservedObject var store: LightStore
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        switch store.appleHomeAccess {
+        case .notRequested:
+            Button {
+                store.connectAppleHome()
+            } label: {
+                Label("Apple Home verbinden", systemImage: "house")
+                    .frame(minHeight: 34)
+            }
+        case .loading:
+            ProgressView("Lade Apple-Home-Szenen …")
+        case .authorized:
+            let count = store.homeScenes.count
+            Label(count == 1 ? "1 Szene verfügbar" : "\(count) Szenen verfügbar", systemImage: "checkmark.circle")
+        case .denied:
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Erlaube Hauslicht in den iPhone-Einstellungen den Zugriff auf Apple Home.")
+                    .font(.subheadline)
+                    .foregroundStyle(HauslichtPalette.secondary)
+                Button("Einstellungen öffnen") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        openURL(url)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+private struct QuickSceneTile: View {
+    @ObservedObject var store: LightStore
+    let scene: HauslichtScene
+    let showDetails: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                Task { await scene.recall(using: store) }
+            } label: {
+                VStack(alignment: .leading, spacing: 9) {
+                    Group {
+                        if store.recallingSceneID == scene.actionID {
+                            ProgressView().tint(HauslichtPalette.sceneAccent)
+                        } else {
+                            Image(systemName: "play.fill")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(HauslichtPalette.sceneAccent)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(width: 20, height: 20, alignment: .leading)
+
+                    Text(scene.name)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .lineLimit(2, reservesSpace: true)
+                    Text(scene.detail)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 13)
+                .padding(.top, 11)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(store.isLoading || !store.pendingIDs.isEmpty || store.recallingSceneID != nil)
+            .accessibilityLabel("Szene \(scene.name) aktivieren")
+            .accessibilityHint(scene.detail)
+
+            Button(action: showDetails) {
+                Text("Details")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(HauslichtPalette.sceneAccent)
+                    .padding(.horizontal, 13)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Details zu \(scene.name)")
+        }
+        .frame(width: 157)
+        .background(HauslichtPalette.scene, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+@MainActor
+private struct HauslichtSheet<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    content()
+                }
+                .frame(maxWidth: 620)
+                .padding(20)
+                .frame(maxWidth: .infinity)
+            }
+            .background(HauslichtPalette.canvas.ignoresSafeArea())
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Fertig") { dismiss() }
+                }
+            }
+        }
+        .tint(HauslichtPalette.accent)
+    }
+}
+
+@MainActor
+private struct SceneCatalogView: View {
+    @ObservedObject var store: LightStore
+    @State private var search = ""
+    @State private var room: String?
+    @State private var provider: HauslichtScene.Provider?
+    @Environment(\.dismiss) private var dismiss
+
+    init(store: LightStore, initialRoom: String?) {
+        self.store = store
+        _room = State(initialValue: initialRoom)
+    }
+
+    private var scenes: [HauslichtScene] {
+        HauslichtScene.all(in: store)
+    }
+
+    private var providers: [HauslichtScene.Provider] {
+        HauslichtScene.Provider.allCases.filter { provider in
+            scenes.contains { $0.provider == provider }
+        }
+    }
+
+    private var groups: [String] {
+        Set(scenes.flatMap(\.rooms))
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    private var displayedScenes: [HauslichtScene] {
+        scenes.filter { scene in
+            (room.map { scene.rooms.contains($0) } ?? true) &&
+                (provider == nil || scene.provider == provider) &&
+                (search.isEmpty || scene.name.localizedStandardContains(search)
+                    || scene.rooms.contains { $0.localizedStandardContains(search) })
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if providers.count > 1 {
+                    Picker("Quelle", selection: $provider) {
+                        Text("Alle").tag(nil as HauslichtScene.Provider?)
+                        ForEach(providers, id: \.self) { item in
+                            Text(item.rawValue).tag(Optional(item))
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+                if !groups.isEmpty {
+                    Picker("Raum oder Zone", selection: $room) {
+                        Text("Alle").tag(nil as String?)
+                        ForEach(groups, id: \.self) { group in
+                            Text(group).tag(Optional(group))
+                        }
+                    }
+                }
+                if displayedScenes.isEmpty {
+                    ContentUnavailableView("Keine Szenen gefunden", systemImage: "sparkles")
+                }
+                ForEach(displayedScenes) { scene in
+                    NavigationLink {
+                        ScrollView {
+                            SceneDetailView(store: store, scene: scene)
+                                .frame(maxWidth: 620)
+                                .padding(20)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .background(HauslichtPalette.canvas.ignoresSafeArea())
+                        .navigationTitle("Szene")
+                        .navigationBarTitleDisplayMode(.inline)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(scene.name).font(.headline)
+                            Text(scene.detail).font(.caption).foregroundStyle(HauslichtPalette.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(HauslichtPalette.canvas.ignoresSafeArea())
+            .searchable(text: $search, prompt: "Szenen suchen")
+            .navigationTitle("Szenen")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Fertig") { dismiss() }
+                }
+            }
+            .onChange(of: groups, initial: true) { _, names in
+                if let room, !names.contains(room) {
+                    self.room = nil
+                }
+            }
+        }
+        .tint(HauslichtPalette.accent)
+    }
+}
+
+@MainActor
+private struct SceneDetailView: View {
+    @ObservedObject var store: LightStore
+    let scene: HauslichtScene
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(scene.name)
+                .font(.system(.title, design: .serif).bold())
+                .foregroundStyle(HauslichtPalette.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text(scene.detail)
+                .foregroundStyle(HauslichtPalette.secondary)
+            Button {
+                Task { await scene.recall(using: store) }
+            } label: {
+                Group {
+                    if store.recallingSceneID == scene.actionID {
+                        ProgressView("Szene wird aktiviert …")
+                    } else {
+                        Label("Szene aktivieren", systemImage: "play.fill")
+                    }
+                }
+                .foregroundStyle(HauslichtPalette.onSelection)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .tint(HauslichtPalette.selection)
+            .disabled(store.isLoading || !store.pendingIDs.isEmpty || store.recallingSceneID != nil)
+            if let message = store.errorMessage {
+                HauslichtMessage(message: message)
+            }
+            if case let .appleHome(homeScene) = scene {
+                deviceSettings(for: homeScene)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func deviceSettings(for homeScene: AppleHomeScene) -> some View {
+        let groups = Dictionary(grouping: homeScene.settings, by: \.roomName)
+        let rooms = groups.keys.sorted {
+            switch ($0, $1) {
+            case let (left?, right?): left.localizedStandardCompare(right) == .orderedAscending
+            case (_?, nil): true
+            default: false
+            }
+        }
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HauslichtHeading(title: "Geräteeinstellungen")
+            ForEach(rooms, id: \.self) { room in
+                VStack(alignment: .leading, spacing: 6) {
+                    if let room {
+                        Text(room)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(HauslichtPalette.secondary)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(groups[room] ?? []) { setting in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(setting.accessoryName).font(.subheadline.weight(.semibold))
+                                Text(setting.title).font(.caption).foregroundStyle(HauslichtPalette.secondary)
+                            }
+                            Spacer(minLength: 0)
+                            Text(setting.value)
+                                .font(.subheadline.weight(.medium))
+                                .multilineTextAlignment(.trailing)
+                        }
+                        .foregroundStyle(HauslichtPalette.ink)
+                        .padding(12)
+                        .background(HauslichtPalette.surface, in: RoundedRectangle(cornerRadius: 10))
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+            if homeScene.actionCount == 0 {
+                Text("Die Szene enthält keine Geräteaktionen.")
+                    .font(.subheadline)
+                    .foregroundStyle(HauslichtPalette.secondary)
+            } else if homeScene.actionCount > homeScene.settings.count {
+                Text("Weitere Aktionen führt Apple Home beim Aktivieren der Szene aus.")
+                    .font(.subheadline)
+                    .foregroundStyle(HauslichtPalette.secondary)
+            }
+        }
+    }
+}
+
+@MainActor
+private struct LightRow: View {
     let light: Light
+    let roomName: String?
     let isPending: Bool
+    let isExpanded: Bool
+    let toggleDetails: () -> Void
     let setPower: @MainActor (Bool) async -> Void
     let setBrightness: @MainActor (Int) async -> Void
 
     @State private var draftBrightness: Int?
 
+    private var canDim: Bool {
+        light.supportsDimming && light.isAvailable && light.isOn
+    }
+
     private var status: String {
-        guard light.isAvailable else { return "Nicht erreichbar" }
-        return light.isOn ? "Ein" : "Aus"
+        if !light.isAvailable { return "Nicht erreichbar" }
+        if !light.isOn { return "Aus" }
+        if let brightness = light.brightnessPercent, light.supportsDimming { return "\(brightness) %" }
+        return "Ein"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Image(systemName: light.isOn && light.isAvailable ? "lightbulb.fill" : "lightbulb")
-                    .font(.system(size: 20, weight: .medium))
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(light.isOn && light.isAvailable ? Color.brown : Color.secondary)
-                    .background(
-                        light.isOn && light.isAvailable ? Color.yellow.opacity(0.23) : Color.secondary.opacity(0.11),
-                        in: RoundedRectangle(cornerRadius: 13)
-                    )
-                    .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                if canDim {
+                    Button(action: toggleDetails) {
+                        HStack(spacing: 8) {
+                            lightLabel
+                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(HauslichtPalette.secondary)
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(isExpanded ? "Blendet die Dimmersteuerung aus." : "Zeigt die Dimmersteuerung.")
+                } else {
+                    lightLabel
+                        .accessibilityElement(children: .combine)
+                }
 
                 Toggle(isOn: Binding(get: { light.isOn }, set: { value in
                     Task { await setPower(value) }
                 })) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(light.name).font(.headline)
-                        Text(status)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(light.name)
                 }
-                .tint(.brown)
+                .labelsHidden()
+                .tint(HauslichtPalette.selection)
                 .disabled(isPending || !light.isAvailable)
-                .accessibilityValue(status)
             }
 
-            if light.supportsDimming && light.isAvailable && light.isOn {
-                let brightness = light.brightnessPercent ?? 100
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Helligkeit")
-                        Spacer()
-                        Text("\(draftBrightness ?? brightness) %")
-                            .monospacedDigit()
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-
-                    Slider(
-                        value: Binding(
-                            get: { Double(draftBrightness ?? brightness) },
-                            set: { draftBrightness = Int($0) }
-                        ),
-                        in: 0...100,
-                        step: 1
-                    ) {
-                        Text("Helligkeit von \(light.name)")
-                    }
-                    .tint(.brown)
-
-                    if let draftBrightness, draftBrightness != brightness {
-                        Button("Helligkeit übernehmen") {
-                            Task {
-                                await setBrightness(draftBrightness)
-                                self.draftBrightness = nil
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(.brown)
-                        .controlSize(.large)
-                    }
-                }
-                .disabled(isPending)
+            if canDim && isExpanded {
+                brightnessControl
+                    .padding(.leading, 41)
+                    .padding(.bottom, 4)
             }
         }
-        .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 19))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
         .onChange(of: light.isOn) { _, _ in draftBrightness = nil }
         .onChange(of: light.isAvailable) { _, _ in draftBrightness = nil }
+        .onChange(of: isExpanded) { _, expanded in
+            if !expanded { draftBrightness = nil }
+        }
+    }
+
+    private var lightLabel: some View {
+        HStack(spacing: 9) {
+            Image(systemName: light.isOn && light.isAvailable ? "lightbulb.fill" : "lightbulb")
+                .font(.subheadline.weight(.medium))
+                .frame(width: 33, height: 33)
+                .foregroundStyle(HauslichtPalette.accent)
+                .background(HauslichtPalette.accentWash, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(light.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(HauslichtPalette.ink)
+                Text([roomName, status].compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(HauslichtPalette.secondary)
+            }
+            .multilineTextAlignment(.leading)
+
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 44)
+    }
+
+    private var brightnessControl: some View {
+        let brightness = light.brightnessPercent ?? 100
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Helligkeit")
+                Spacer()
+                Text("\(draftBrightness ?? brightness) %").monospacedDigit()
+            }
+            .font(.caption)
+            .foregroundStyle(HauslichtPalette.secondary)
+            .accessibilityHidden(true)
+
+            Slider(
+                value: Binding(
+                    get: { Double(draftBrightness ?? brightness) },
+                    set: { draftBrightness = Int($0) }
+                ),
+                in: 0...100,
+                step: 1
+            ) {
+                Text("Helligkeit von \(light.name)")
+            }
+            .tint(HauslichtPalette.accent)
+
+            if let draftBrightness, draftBrightness != brightness {
+                Button("Helligkeit übernehmen") {
+                    Task {
+                        await setBrightness(draftBrightness)
+                        self.draftBrightness = nil
+                    }
+                }
+                .buttonStyle(.bordered)
+                .tint(HauslichtPalette.accent)
+            }
+        }
+        .disabled(isPending)
     }
 }
 
@@ -401,6 +940,14 @@ private struct ConnectionView: View {
                         }
                         .disabled(isBusy)
                     }
+                }
+
+                Section {
+                    AppleHomeConnectionControl(store: store)
+                } header: {
+                    Text("Apple Home")
+                } footer: {
+                    Text("Aktiviere deine vorhandenen Apple-Home-Szenen und sieh ihre Geräteeinstellungen ein.")
                 }
 
                 Section {
@@ -477,6 +1024,7 @@ private struct ConnectionView: View {
             }
             .navigationTitle("Verbindung")
             .navigationBarTitleDisplayMode(.inline)
+            .tint(HauslichtPalette.accent)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Fertig") { dismiss() }

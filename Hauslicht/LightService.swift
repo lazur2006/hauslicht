@@ -5,6 +5,7 @@ import Security
 struct Light: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
+    var roomName: String? = nil
     var isOn: Bool
     var brightnessPercent: Int?
     let isAvailable: Bool
@@ -22,6 +23,8 @@ final class LightStore: ObservableObject {
     @Published private(set) var lights = LightStore.demoLights
     @Published private(set) var scenes: [HueScene] = []
     @Published private(set) var devices: [HueDevice] = []
+    @Published private(set) var homeScenes: [AppleHomeScene] = []
+    @Published private(set) var appleHomeAccess: AppleHomeAccess = .notRequested
     @Published private(set) var mode: Mode = .demo
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
@@ -30,9 +33,11 @@ final class LightStore: ObservableObject {
 
     private let homeAssistantClient = HomeAssistantClient()
     private let hueClient = HueClient()
+    private let appleHome = AppleHomeScenes()
     private var connection: Backend?
     private var connectionID = UUID()
     private static let preferredModeKey = "connection-mode"
+    private static let appleHomeRequestedKey = "apple-home-requested"
 
     var connectionURL: String? {
         switch connection {
@@ -66,6 +71,13 @@ final class LightStore: ObservableObject {
         if connection != nil {
             lights = []
         }
+        appleHome.onChange = { [weak self] access, scenes in
+            self?.appleHomeAccess = access
+            self?.homeScenes = scenes
+        }
+        if UserDefaults.standard.bool(forKey: Self.appleHomeRequestedKey) {
+            appleHome.start()
+        }
     }
 
     func clearError() {
@@ -73,6 +85,7 @@ final class LightStore: ObservableObject {
     }
 
     func reload() async {
+        appleHome.refresh()
         guard let connection, canFetch else { return }
         let currentID = connectionID
         isLoading = true
@@ -93,6 +106,11 @@ final class LightStore: ObservableObject {
         } catch {
             show(error, for: currentID, backend: mode)
         }
+    }
+
+    func connectAppleHome() {
+        UserDefaults.standard.set(true, forKey: Self.appleHomeRequestedKey)
+        appleHome.start()
     }
 
     func connect(url: String, token: String) async -> Bool {
@@ -180,6 +198,27 @@ final class LightStore: ObservableObject {
             apply(snapshot)
         } catch {
             show(error, for: currentID, backend: .hueBridge)
+        }
+    }
+
+    func recall(_ scene: AppleHomeScene) async {
+        guard canFetch, appleHomeAccess == .authorized,
+              homeScenes.contains(where: { $0.id == scene.id }) else { return }
+        let currentID = connectionID
+        recallingSceneID = scene.id
+        clearError()
+        defer {
+            if connectionID == currentID && recallingSceneID == scene.id { recallingSceneID = nil }
+        }
+
+        do {
+            try await appleHome.recall(scene.id)
+            guard connectionID == currentID, !Task.isCancelled else { return }
+            recallingSceneID = nil
+            await reload()
+        } catch {
+            guard connectionID == currentID, !Task.isCancelled else { return }
+            errorMessage = "Apple Home konnte die Szene nicht ausführen. \(error.localizedDescription)"
         }
     }
 

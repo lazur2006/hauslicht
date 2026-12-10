@@ -41,6 +41,8 @@
 	<array>
 		<string>_hue._tcp</string>
 	</array>
+	<key>NSHomeKitUsageDescription</key>
+	<string>Hauslicht lädt deine Szenen und die gespeicherten Geräteeinstellungen aus Apple Home und kann die Szenen auf deinen Wunsch starten.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Hauslicht benötigt Zugriff auf dein lokales Netzwerk, um deine Hue Bridge oder Home Assistant zu verbinden.</string>
 </dict>

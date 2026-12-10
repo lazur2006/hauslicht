@@ -250,6 +250,7 @@ private extension HueClient {
         let owner: ResourceReference?
         let group: ResourceReference?
         let services: [ResourceReference]?
+        let children: [ResourceReference]?
         let on: Power?
         let dimming: Dimming?
         let productData: ProductData?
@@ -262,7 +263,7 @@ private extension HueClient {
         }
 
         enum CodingKeys: String, CodingKey {
-            case id, type, metadata, owner, group, services, on, dimming, status
+            case id, type, metadata, owner, group, services, children, on, dimming, status
             case productData = "product_data"
         }
 
@@ -275,6 +276,7 @@ private extension HueClient {
             group = type == "scene" || type == "smart_scene"
                 ? try values.decodeIfPresent(ResourceReference.self, forKey: .group) : nil
             services = type == "device" ? try values.decodeIfPresent([ResourceReference].self, forKey: .services) : nil
+            children = type == "room" ? try values.decodeIfPresent([ResourceReference].self, forKey: .children) : nil
             on = type == "light" ? try values.decodeIfPresent(Power.self, forKey: .on) : nil
             dimming = type == "light" ? try values.decodeIfPresent(Dimming.self, forKey: .dimming) : nil
             productData = type == "device" ? try values.decodeIfPresent(ProductData.self, forKey: .productData) : nil
@@ -291,13 +293,21 @@ private extension HueClient {
         }, uniquingKeysWith: { first, _ in first })
         let lightResources = resources.filter { $0.type == "light" }
         let lightOwners = Set(lightResources.compactMap(\.owner?.rid))
+        var roomNamesByDevice: [String: String] = [:]
+        for room in resources where room.type == "room" {
+            guard let name = room.name else { continue }
+            for child in room.children ?? [] where child.rtype == "device" {
+                roomNamesByDevice[child.rid] = name
+            }
+        }
 
         let lights = lightResources.map { resource in
             let device = resource.owner.flatMap { byID[$0.rid] }
+            let roomName = resource.owner.flatMap { roomNamesByDevice[$0.rid] }
             let status = resource.owner.flatMap { connectivity[$0.rid] }
             let brightness = resource.dimming?.brightness.map { Int(min(100, max(0, $0)).rounded()) }
             let available = resource.on != nil && status != "disconnected" && status != "connectivity_issue"
-            return Light(id: resource.id, name: device?.name ?? resource.name ?? "Hue-Lampe",
+            return Light(id: resource.id, name: device?.name ?? resource.name ?? "Hue-Lampe", roomName: roomName,
                          isOn: resource.on?.on ?? false, brightnessPercent: brightness,
                          isAvailable: available, supportsDimming: resource.dimming != nil)
         }.sorted { namesInOrder($0.name, $0.id, $1.name, $1.id) }
