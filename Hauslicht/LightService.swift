@@ -2,7 +2,7 @@ import Combine
 import Foundation
 import Security
 
-struct Light: Identifiable, Equatable {
+struct Light: Identifiable, Equatable, Sendable {
     let id: String
     let name: String
     var isOn: Bool
@@ -13,28 +13,58 @@ struct Light: Identifiable, Equatable {
 
 @MainActor
 final class LightStore: ObservableObject {
-    enum Mode: Hashable {
+    enum Mode: String, Hashable {
         case demo
         case connected
+        case hueBridge
     }
 
     @Published private(set) var lights = LightStore.demoLights
+    @Published private(set) var scenes: [HueScene] = []
+    @Published private(set) var devices: [HueDevice] = []
     @Published private(set) var mode: Mode = .demo
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
     @Published private(set) var pendingIDs: Set<Light.ID> = []
+    @Published private(set) var recallingSceneID: HueScene.ID?
 
-    private let client = HomeAssistantClient()
-    private var connection: HomeAssistantConnection?
+    private let homeAssistantClient = HomeAssistantClient()
+    private let hueClient = HueClient()
+    private var connection: Backend?
     private var connectionID = UUID()
+    private static let preferredModeKey = "connection-mode"
 
-    var connectionURL: String? { connection?.url.absoluteString }
+    var connectionURL: String? {
+        switch connection {
+        case let .homeAssistant(saved): saved.url.absoluteString
+        case let .hueBridge(saved): saved.host
+        case nil: nil
+        }
+    }
+
+    private var canFetch: Bool {
+        !isLoading && pendingIDs.isEmpty && recallingSceneID == nil
+    }
 
     init() {
-        if let saved = ConnectionKeychain.load() {
-            connection = saved
+        let preference = UserDefaults.standard.string(forKey: Self.preferredModeKey).flatMap(Mode.init(rawValue:))
+        switch preference {
+        case .hueBridge:
+            if let saved = ConnectionKeychain.load(HueConnection.self, for: .hueBridge) {
+                connection = .hueBridge(saved)
+                mode = .hueBridge
+            }
+        case .connected, nil:
+            if let saved = ConnectionKeychain.load(HomeAssistantConnection.self, for: .homeAssistant),
+               let validated = try? HomeAssistantConnection(urlText: saved.url.absoluteString, tokenText: saved.token) {
+                connection = .homeAssistant(validated)
+                mode = .connected
+            }
+        case .demo:
+            break
+        }
+        if connection != nil {
             lights = []
-            mode = .connected
         }
     }
 
@@ -43,23 +73,30 @@ final class LightStore: ObservableObject {
     }
 
     func reload() async {
-        guard let connection, !isLoading, pendingIDs.isEmpty else { return }
+        guard let connection, canFetch else { return }
         let currentID = connectionID
         isLoading = true
         clearError()
         defer { finishLoading(for: currentID) }
 
         do {
-            let fetchedLights = try await client.lights(from: connection)
-            guard connectionID == currentID, !Task.isCancelled else { return }
-            lights = fetchedLights
+            switch connection {
+            case let .homeAssistant(saved):
+                let fetchedLights = try await homeAssistantClient.lights(from: saved)
+                guard connectionID == currentID, !Task.isCancelled else { return }
+                lights = fetchedLights
+            case let .hueBridge(saved):
+                let snapshot = try await hueClient.snapshot(from: saved)
+                guard connectionID == currentID, !Task.isCancelled else { return }
+                apply(snapshot)
+            }
         } catch {
-            show(error, for: currentID)
+            show(error, for: currentID, backend: mode)
         }
     }
 
     func connect(url: String, token: String) async -> Bool {
-        guard !isLoading, pendingIDs.isEmpty else { return false }
+        guard canFetch else { return false }
         let currentID = connectionID
         isLoading = true
         clearError()
@@ -67,31 +104,82 @@ final class LightStore: ObservableObject {
 
         do {
             let candidate = try HomeAssistantConnection(urlText: url, tokenText: token)
-            let fetchedLights = try await client.lights(from: candidate)
+            let fetchedLights = try await homeAssistantClient.lights(from: candidate)
             guard connectionID == currentID, !Task.isCancelled else { return false }
-            try ConnectionKeychain.save(candidate)
-            connection = candidate
+            try ConnectionKeychain.save(candidate, for: .homeAssistant)
+            connection = .homeAssistant(candidate)
             lights = fetchedLights
-            mode = .connected
+            scenes = []
+            devices = []
+            setMode(.connected)
             return true
         } catch {
-            show(error, for: currentID)
+            show(error, for: currentID, backend: .connected)
+            return false
+        }
+    }
+
+    func connectToHue(host: String) async -> Bool {
+        guard canFetch else { return false }
+        let currentID = connectionID
+        isLoading = true
+        clearError()
+        defer { finishLoading(for: currentID) }
+
+        do {
+            let candidate = try await hueClient.pair(host: host)
+            let snapshot = try await hueClient.snapshot(from: candidate)
+            guard connectionID == currentID, !Task.isCancelled else { return false }
+            try ConnectionKeychain.save(candidate, for: .hueBridge)
+            connection = .hueBridge(candidate)
+            apply(snapshot)
+            setMode(.hueBridge)
+            return true
+        } catch {
+            show(error, for: currentID, backend: .hueBridge)
             return false
         }
     }
 
     func disconnect() {
+        guard let connection else { return }
         do {
-            try ConnectionKeychain.delete()
+            switch connection {
+            case .homeAssistant: try ConnectionKeychain.delete(.homeAssistant)
+            case .hueBridge: try ConnectionKeychain.delete(.hueBridge)
+            }
             connectionID = UUID()
-            connection = nil
+            self.connection = nil
             lights = Self.demoLights
+            scenes = []
+            devices = []
             pendingIDs = []
+            recallingSceneID = nil
             isLoading = false
-            mode = .demo
+            setMode(.demo)
             clearError()
         } catch {
-            show(error, for: connectionID)
+            show(error, for: connectionID, backend: mode)
+        }
+    }
+
+    func recall(_ scene: HueScene) async {
+        guard case let .hueBridge(saved) = connection, canFetch,
+              scenes.contains(where: { $0.id == scene.id }) else { return }
+        let currentID = connectionID
+        recallingSceneID = scene.id
+        clearError()
+        defer {
+            if connectionID == currentID { recallingSceneID = nil }
+        }
+
+        do {
+            try await hueClient.recallScene(id: scene.id, isSmart: scene.isSmart, at: saved)
+            let snapshot = try await hueClient.snapshot(from: saved)
+            guard connectionID == currentID, !Task.isCancelled else { return }
+            apply(snapshot)
+        } catch {
+            show(error, for: currentID, backend: .hueBridge)
         }
     }
 
@@ -105,15 +193,12 @@ final class LightStore: ObservableObject {
     }
 
     private func update(_ id: Light.ID, on: Bool, brightness: Int?) async {
-        guard !isLoading, !pendingIDs.contains(id),
+        guard !isLoading, recallingSceneID == nil, !pendingIDs.contains(id),
               let index = lights.firstIndex(where: { $0.id == id }), lights[index].isAvailable,
               brightness == nil || lights[index].supportsDimming else { return }
 
         guard let connection else {
-            lights[index].isOn = on
-            if let brightness, on {
-                lights[index].brightnessPercent = brightness
-            }
+            applyPower(at: index, on: on, brightness: brightness)
             return
         }
 
@@ -126,41 +211,72 @@ final class LightStore: ObservableObject {
             }
         }
         do {
-            let updated = try await client.setLight(id: id, on: on, brightness: brightness, at: connection)
-            guard connectionID == currentID, !Task.isCancelled else { return }
-            if let currentIndex = lights.firstIndex(where: { $0.id == id }) {
+            switch connection {
+            case let .homeAssistant(saved):
+                let updated = try await homeAssistantClient.setLight(id: id, on: on, brightness: brightness, at: saved)
+                guard connectionID == currentID, !Task.isCancelled,
+                      let currentIndex = lights.firstIndex(where: { $0.id == id }) else { return }
                 lights[currentIndex] = updated
+            case let .hueBridge(saved):
+                try await hueClient.setLight(id: id, on: on, brightness: brightness, at: saved)
+                guard connectionID == currentID, !Task.isCancelled,
+                      let currentIndex = lights.firstIndex(where: { $0.id == id }) else { return }
+                applyPower(at: currentIndex, on: on, brightness: brightness)
             }
         } catch {
-            show(error, for: currentID)
+            show(error, for: currentID, backend: mode)
         }
+    }
+
+    private func apply(_ snapshot: HueSnapshot) {
+        lights = snapshot.lights
+        scenes = snapshot.scenes
+        devices = snapshot.devices
+    }
+
+    private func applyPower(at index: Int, on: Bool, brightness: Int?) {
+        lights[index].isOn = on
+        if let brightness, on {
+            lights[index].brightnessPercent = brightness
+        }
+    }
+
+    private func setMode(_ mode: Mode) {
+        self.mode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.preferredModeKey)
     }
 
     private func finishLoading(for id: UUID) {
         if connectionID == id { isLoading = false }
     }
 
-    private func show(_ error: Error, for id: UUID) {
+    private func show(_ error: Error, for id: UUID, backend: Mode) {
         guard connectionID == id, !Task.isCancelled else { return }
-        if let failure = error as? LightServiceError {
-            errorMessage = failure.errorDescription
-        } else if let network = error as? URLError {
+        let server = backend == .hueBridge ? "Die Hue Bridge" : "Home Assistant"
+        if let network = error as? URLError {
             switch network.code {
             case .cancelled:
                 return
             case .timedOut:
-                errorMessage = "Home Assistant antwortet nicht. Prüfe die Adresse und das WLAN."
+                errorMessage = "\(server) antwortet nicht. Prüfe die Adresse und das WLAN."
             case .appTransportSecurityRequiresSecureConnection:
                 errorMessage = "iOS blockiert diese HTTP-Verbindung. Verwende eine lokale Adresse oder HTTPS."
             case .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .serverCertificateHasBadDate,
                  .serverCertificateNotYetValid, .secureConnectionFailed:
                 errorMessage = "Die HTTPS-Verbindung konnte nicht geprüft werden. Prüfe das Serverzertifikat."
             default:
-                errorMessage = "Home Assistant ist nicht erreichbar. Prüfe das WLAN und erlaube den Zugriff aufs lokale Netzwerk in den iPhone-Einstellungen."
+                errorMessage = "\(server) ist nicht erreichbar. Prüfe das WLAN und erlaube den Zugriff aufs lokale Netzwerk in den iPhone-Einstellungen."
             }
+        } else if let message = (error as? LocalizedError)?.errorDescription {
+            errorMessage = message
         } else {
-            errorMessage = "Home Assistant hat eine unerwartete Antwort gesendet. Prüfe die Serveradresse."
+            errorMessage = "\(server) hat eine unerwartete Antwort gesendet. Prüfe die Serveradresse."
         }
+    }
+
+    private enum Backend {
+        case homeAssistant(HomeAssistantConnection)
+        case hueBridge(HueConnection)
     }
 
     private static let demoLights = [
@@ -336,29 +452,34 @@ private struct HomeAssistantClient: Sendable {
 }
 
 private enum ConnectionKeychain {
-    private static var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: Bundle.main.bundleIdentifier ?? "Hauslicht",
-         kSecAttrAccount as String: "home-assistant"]
+    enum Account: String {
+        case homeAssistant = "home-assistant"
+        case hueBridge = "hue-bridge"
     }
 
-    static func load() -> HomeAssistantConnection? {
-        var lookup = query
+    private static func query(for account: Account) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: Bundle.main.bundleIdentifier ?? "Hauslicht",
+         kSecAttrAccount as String: account.rawValue]
+    }
+
+    static func load<Connection: Decodable>(_ type: Connection.Type, for account: Account) -> Connection? {
+        var lookup = query(for: account)
         lookup[kSecReturnData as String] = true
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data,
-              let saved = try? JSONDecoder().decode(HomeAssistantConnection.self, from: data) else { return nil }
-        return try? HomeAssistantConnection(urlText: saved.url.absoluteString, tokenText: saved.token)
+              let data = result as? Data else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
     }
 
-    static func save(_ connection: HomeAssistantConnection) throws {
+    static func save<Connection: Encodable>(_ connection: Connection, for account: Account) throws {
         let data = try JSONEncoder().encode(connection)
         let update = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        let lookup = query(for: account)
+        let status = SecItemUpdate(lookup as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {
-            var newItem = query
+            var newItem = lookup
             newItem[kSecValueData as String] = data
             newItem[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
             guard SecItemAdd(newItem as CFDictionary, nil) == errSecSuccess else { throw LightServiceError.keychain }
@@ -367,8 +488,8 @@ private enum ConnectionKeychain {
         }
     }
 
-    static func delete() throws {
-        let status = SecItemDelete(query as CFDictionary)
+    static func delete(_ account: Account) throws {
+        let status = SecItemDelete(query(for: account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw LightServiceError.keychain }
     }
 }

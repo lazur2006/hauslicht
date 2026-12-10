@@ -1,6 +1,6 @@
 # Hauslicht
 
-Hauslicht ist ein nativer iPhone-Prototyp zur Lichtsteuerung. Die App startet mit Beispiellichtern im Demo-Modus. Im Heimnetz kann sie die Lampen deiner Philips Hue Bridge über Home Assistant auf dem Raspberry Pi ein- und ausschalten sowie dimmen. Apple Watch, Siri und der Fernzugriff sind für diese Version noch offen.
+Hauslicht ist ein nativer iPhone-Prototyp zur Lichtsteuerung. Im Heimnetz verbindet sich die App direkt mit einer Philips Hue Bridge mit CLIP API v2. Sie schaltet und dimmt Lampen, zeigt Zubehör an und aktiviert die auf der Bridge gespeicherten Szenen. Der Demomodus und die Lichtsteuerung über Home Assistant sind ebenfalls verfügbar.
 
 ## Auf dem iPhone testen
 
@@ -18,7 +18,15 @@ Mit dem kostenlosen Apple Account ist die Signatur sieben Tage gültig. Danach k
 
 Öffne `Hauslicht.xcodeproj` in einer Xcode-Version, die dein iPhone unterstützt. Melde dich in **Xcode → Settings → Apple Accounts** an. Wähle im Target **Hauslicht** unter **Signing & Capabilities** dein **Personal Team** und aktiviere **Automatically manage signing**. Falls die Bundle-ID schon vergeben ist, ersetze sie durch eine eigene. Verbinde dein iPhone, wähle es in Xcode als Ziel, aktiviere bei Bedarf den Entwicklermodus und drücke **⌘R**. [Apple zur Geräteinstallation](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices)
 
-## Echte Hue-Lampen steuern
+## Hue Bridge direkt verbinden
+
+1. Verbinde das iPhone mit dem WLAN, in dem deine Hue Bridge erreichbar ist. Öffne in Hauslicht **Geräte verbinden → Hue Bridge → Bridge suchen**. Erlaube den Zugriff aufs lokale Netzwerk, wenn iOS danach fragt.
+2. Sobald die Adresse erscheint, drücke die große Taste auf der Hue Bridge und tippe in Hauslicht auf **Bridge koppeln**. Wenn die Suche keine Bridge findet, gib ihre lokale IP-Adresse aus der Hue-App oder deinem Router ein.
+3. Öffne **Lampen** zum Schalten oder Dimmen, **Szenen** für die gespeicherten Raum- und Zonenszenen und **Zubehör** für weitere Geräte der Bridge. Ziehe die Ansicht nach unten, um den Stand neu zu laden.
+
+Hauslicht speichert den Zugriffs­schlüssel und den Fingerabdruck des bei der Kopplung gesehenen Bridge-Zertifikats im iOS-Schlüsselbund. Wenn die Bridge nach einem Zertifikatswechsel eine erneute Kopplung verlangt, überprüfe ihre Adresse und wiederhole Schritt 2.
+
+## Lampen über Home Assistant steuern
 
 1. Öffne Home Assistant auf dem Raspberry Pi. Falls es dort noch nicht läuft, folge der [Installationsanleitung für Raspberry Pi](https://www.home-assistant.io/installation/raspberrypi/).
 2. Füge in Home Assistant unter **Einstellungen → Geräte & Dienste → Integration hinzufügen** die Integration **Philips Hue** hinzu. Folge den Anweisungen zum Koppeln der Bridge und prüfe, ob sich eine Lampe bereits in Home Assistant schalten lässt. [Philips Hue in Home Assistant](https://www.home-assistant.io/integrations/hue/)
