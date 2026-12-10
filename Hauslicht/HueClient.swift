@@ -28,6 +28,27 @@ struct HueSnapshot: Sendable {
     let devices: [HueDevice]
 }
 
+struct TransferLight: Codable {
+    let id: String
+    let name: String
+    let room: String?
+    let legacyID: String?
+    let hardwareID: String?
+    let model: String?
+    let gamut: Gamut?
+
+    struct Gamut: Codable {
+        let red: Point
+        let green: Point
+        let blue: Point
+    }
+
+    struct Point: Codable {
+        let x: Double
+        let y: Double
+    }
+}
+
 struct HueClient: Sendable {
     func pair(host input: String) async throws -> HueConnection {
         let host = try Self.localHost(from: input)
@@ -50,6 +71,24 @@ struct HueClient: Sendable {
     func snapshot(from connection: HueConnection) async throws -> HueSnapshot {
         let resources: [Resource] = try await clip(.get, at: connection)
         return Self.snapshot(from: resources)
+    }
+
+    func transferLights(from connection: HueConnection) async throws -> [TransferLight] {
+        let resources: [Resource] = try await clip(.get, at: connection)
+        let byID = Dictionary(resources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let lightDetails = Dictionary(Self.snapshot(from: resources).lights.map { ($0.id, $0) },
+                                      uniquingKeysWith: { first, _ in first })
+        let connectivity = Dictionary(resources.compactMap { resource -> (String, String)? in
+            guard let owner = resource.owner?.rid, let mac = resource.macAddress else { return nil }
+            return (owner, mac)
+        }, uniquingKeysWith: { first, _ in first })
+        return resources.compactMap { resource in
+            guard resource.type == "light", let light = lightDetails[resource.id] else { return nil }
+            let model = resource.owner.flatMap { byID[$0.rid]?.productData?.modelID }
+            return TransferLight(id: light.id, name: light.name, room: light.roomName, legacyID: resource.legacyID,
+                                 hardwareID: resource.owner.flatMap { connectivity[$0.rid] },
+                                 model: model, gamut: resource.color?.gamut)
+        }
     }
 
     func setLight(id: String, on: Bool, brightness: Int?, at connection: HueConnection) async throws {
@@ -234,6 +273,7 @@ private extension HueClient {
         struct Metadata: Decodable { let name: String? }
         struct Power: Decodable { let on: Bool }
         struct Dimming: Decodable { let brightness: Double? }
+        struct Color: Decodable { let gamut: TransferLight.Gamut? }
         struct ProductData: Decodable {
             let modelID: String?
             let productName: String?
@@ -255,6 +295,9 @@ private extension HueClient {
         let dimming: Dimming?
         let productData: ProductData?
         let connectivityStatus: String?
+        let legacyID: String?
+        let macAddress: String?
+        let color: Color?
 
         var name: String? {
             guard let name = metadata?.name?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -265,6 +308,9 @@ private extension HueClient {
         enum CodingKeys: String, CodingKey {
             case id, type, metadata, owner, group, services, children, on, dimming, status
             case productData = "product_data"
+            case legacyID = "id_v1"
+            case macAddress = "mac_address"
+            case color
         }
 
         init(from decoder: Decoder) throws {
@@ -282,6 +328,10 @@ private extension HueClient {
             productData = type == "device" ? try values.decodeIfPresent(ProductData.self, forKey: .productData) : nil
             connectivityStatus = type == "zigbee_connectivity"
                 ? try values.decodeIfPresent(String.self, forKey: .status) : nil
+            legacyID = try values.decodeIfPresent(String.self, forKey: .legacyID)
+            macAddress = type == "zigbee_connectivity"
+                ? try values.decodeIfPresent(String.self, forKey: .macAddress) : nil
+            color = type == "light" ? try values.decodeIfPresent(Color.self, forKey: .color) : nil
         }
     }
 

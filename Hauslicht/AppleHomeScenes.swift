@@ -1,6 +1,24 @@
 import Foundation
 @preconcurrency import HomeKit
 
+struct TransferScene: Encodable {
+    let id: String
+    let name: String
+    let targets: [TransferCharacteristic]
+    let unsupportedActions: Int
+}
+
+struct TransferCharacteristic: Encodable {
+    let accessoryID: String
+    let serviceID: String
+    let name: String
+    let room: String?
+    let model: String?
+    let serial: String?
+    let kind: String
+    let value: Double
+}
+
 enum AppleHomeAccess: Equatable {
     case notRequested
     case loading
@@ -96,6 +114,35 @@ final class AppleHomeScenes: NSObject, HMHomeManagerDelegate, HMHomeDelegate {
         }
         guard let scene = actionSets[id] else { throw SceneError.unavailable }
         try await scene.home.executeActionSet(scene.actionSet)
+    }
+
+    func transferScenes() -> [TransferScene] {
+        actionSets.map { id, record in
+            let targets = record.actionSet.actions.compactMap { action -> TransferCharacteristic? in
+                guard let write = action as? HMCharacteristicWriteAction<NSNumber>,
+                      let service = write.characteristic.service, let accessory = service.accessory
+                else { return nil }
+                let kind: String
+                switch write.characteristic.characteristicType {
+                case HMCharacteristicTypePowerState: kind = "on"
+                case HMCharacteristicTypeBrightness: kind = "brightness"
+                case HMCharacteristicTypeHue: kind = "hue"
+                case HMCharacteristicTypeSaturation: kind = "saturation"
+                case HMCharacteristicTypeColorTemperature: kind = "mirek"
+                default: kind = write.characteristic.characteristicType
+                }
+                let info = accessory.services.flatMap(\.characteristics)
+                let serial = info.first(where: { $0.characteristicType == HMCharacteristicTypeSerialNumber })?.value as? String
+                let model = info.first(where: { $0.characteristicType == HMCharacteristicTypeModel })?.value as? String
+                return TransferCharacteristic(
+                    accessoryID: accessory.uniqueIdentifier.uuidString, serviceID: service.uniqueIdentifier.uuidString,
+                    name: accessory.name, room: accessory.room?.name, model: model ?? accessory.model,
+                    serial: serial, kind: kind, value: write.targetValue.doubleValue
+                )
+            }
+            return TransferScene(id: id, name: record.actionSet.name, targets: targets,
+                                 unsupportedActions: record.actionSet.actions.count - targets.count)
+        }.sorted { $0.name < $1.name }
     }
 
     private static func isScene(_ actionSet: HMActionSet) -> Bool {

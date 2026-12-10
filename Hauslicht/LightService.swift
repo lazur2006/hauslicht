@@ -84,6 +84,26 @@ final class LightStore: ObservableObject {
         errorMessage = nil
     }
 
+    func writeSceneTransfer() async -> String {
+        struct Transfer: Encodable {
+            let scenes: [TransferScene]
+            let lights: [TransferLight]
+        }
+        guard case let .hueBridge(saved) = connection else { return "Hue-Verbindung fehlt." }
+        let scenes = appleHome.transferScenes()
+        guard !scenes.isEmpty else { return "Szenen werden noch geladen." }
+        do {
+            let lights = try await hueClient.transferLights(from: saved)
+            let encoded = try JSONEncoder().encode(Transfer(scenes: scenes, lights: lights))
+            let directory = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+                                                         appropriateFor: nil, create: true)
+            try encoded.write(to: directory.appendingPathComponent("HueTransfer.json"), options: .atomic)
+            return "\(scenes.count) Szenen und \(lights.count) Hue-Geräte für die Übernahme erfasst."
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     func reload() async {
         appleHome.refresh()
         guard let connection, canFetch else { return }

@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var selectedRoom: String?
     @State private var expandedLightID: Light.ID?
     @State private var showsConnection = false
+    @State private var transferResult: String?
     @AppStorage("favorite-scene-ids") private var favoriteSceneData = Data()
 
     private enum MainTab: Hashable {
@@ -61,6 +62,11 @@ struct ContentView: View {
                     .navigationTitle(selectedRoom ?? "Hauslicht")
                     .toolbar {
                         ToolbarItemGroup(placement: .topBarTrailing) {
+                            Button {
+                                Task { transferResult = await store.writeSceneTransfer() }
+                            } label: {
+                                Label("Szenenumzug vorbereiten", systemImage: "square.and.arrow.up")
+                            }
                             if !rooms.isEmpty {
                                 Menu {
                                     roomPicker(rooms, selection: $selectedRoom)
@@ -95,6 +101,12 @@ struct ContentView: View {
         .sheet(isPresented: $showsConnection) {
             ConnectionView(store: store)
         }
+        .alert("Szenenumzug", isPresented: Binding(
+            get: { transferResult != nil },
+            set: { if !$0 { transferResult = nil } }
+        )) {
+            Button("OK") { transferResult = nil }
+        } message: { Text(transferResult ?? "") }
         .task { await store.reload() }
         .onChange(of: store.connectionURL) { _, _ in
             selectedRoom = nil
