@@ -28,19 +28,19 @@ struct ContentView: View {
         HauslichtScene.all(in: store)
     }
 
-    private var rooms: [String] {
-        Set(store.lights.compactMap(\.roomName) + store.homeScenes.flatMap(\.roomNames))
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
+    private var roomNames: RoomNames { RoomNames(store: store) }
+    private var rooms: [String] { roomNames.labels }
 
     private var visibleLights: [Light] {
         guard let selectedRoom else { return store.lights }
-        return store.lights.filter { $0.roomName == selectedRoom }
+        let names = roomNames
+        return store.lights.filter { $0.roomName.map(names.label(for:)) == selectedRoom }
     }
 
     private var visibleScenes: [HauslichtScene] {
         guard let selectedRoom else { return scenes }
-        return scenes.filter { $0.rooms.contains(selectedRoom) }
+        let names = roomNames
+        return scenes.filter { names.matches($0.rooms, selection: selectedRoom) }
     }
 
     private var favoriteSceneIDs: [HauslichtScene.ID] {
@@ -96,7 +96,7 @@ struct ContentView: View {
                 case .connection:
                     ConnectionView(store: store)
                 case .sceneCatalog:
-                    SceneCatalogView(store: store, initialRoom: selectedRoom, favoriteSceneIDs: favoriteBinding)
+                    SceneCatalogView(store: store, favoriteSceneIDs: favoriteBinding)
                 case .sceneDetails(let scene):
                     HauslichtSheet(title: "Szene") {
                         SceneDetailView(store: store, scene: scene, favoriteSceneIDs: favoriteBinding)
@@ -127,7 +127,8 @@ struct ContentView: View {
         }
         .onChange(of: rooms) { _, names in
             if let selectedRoom, !names.contains(selectedRoom) {
-                self.selectedRoom = nil
+                let equivalent = roomNames.label(for: selectedRoom)
+                self.selectedRoom = names.contains(equivalent) ? equivalent : nil
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -349,6 +350,60 @@ struct ContentView: View {
     }
 }
 
+private struct RoomNames {
+    private static let commonAliases = [
+        (german: ["flur"], english: ["hallway", "corridor"]),
+        (german: ["küche", "kueche"], english: ["kitchen"]),
+        (german: ["wohnzimmer"], english: ["living room"]),
+        (german: ["esszimmer"], english: ["dining room"]),
+        (german: ["schlafzimmer"], english: ["bedroom"]),
+        (german: ["bad", "badezimmer"], english: ["bathroom"]),
+        (german: ["arbeitszimmer", "büro", "buero"], english: ["office", "home office"]),
+        (german: ["gästezimmer", "gaestezimmer"], english: ["guest room"]),
+    ]
+
+    private let aliases: [String: String]
+    let labels: [String]
+
+    @MainActor init(store: LightStore) {
+        let lightRooms = Set(store.lights.compactMap(\.roomName) + store.scenes.compactMap(\.groupName))
+        let appleRooms = Set(store.homeScenes.flatMap(\.roomNames))
+        var matches: [String: String] = [:]
+
+        // HomeKit publishes a home name when there are multiple homes. There is no
+        // reliable mapping from one local Hue Bridge to those distinct HomeKit rooms.
+        if !store.homeScenes.contains(where: { $0.homeName != nil }) {
+            for pair in Self.commonAliases {
+                let comparable = Set(pair.german + pair.english)
+                let bridge = lightRooms.filter { comparable.contains(Self.normalized($0)) }
+                let apple = appleRooms.filter { comparable.contains(Self.normalized($0)) }
+                guard bridge.count == 1, apple.count == 1,
+                      let directName = bridge.first, let appleName = apple.first else { continue }
+                let directIsGerman = pair.german.contains(Self.normalized(directName))
+                let appleIsGerman = pair.german.contains(Self.normalized(appleName))
+                guard directIsGerman != appleIsGerman else { continue }
+                let label = directIsGerman ? directName : appleName
+                matches[directName] = label
+                matches[appleName] = label
+            }
+        }
+
+        aliases = matches
+        labels = Set(lightRooms.union(appleRooms).map { matches[$0] ?? $0 })
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    func label(for original: String) -> String { aliases[original] ?? original }
+
+    func matches(_ originals: [String], selection: String) -> Bool {
+        originals.contains { label(for: $0) == selection }
+    }
+
+    private static func normalized(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
 private enum HauslichtPalette {
     static let canvas = adaptive(0xEEF3EF, 0x101A1D)
     static let surface = adaptive(0xFAFCFA, 0x18272A)
@@ -458,6 +513,13 @@ private enum HauslichtScene: Identifiable {
         return [provider.rawValue, group].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
+    var quickDetail: String {
+        guard provider == .appleHome else { return "Hue" }
+        let count = rooms.count
+        if count == 0 { return "Apple Home" }
+        return count == 1 ? "Apple Home · 1 Raum" : "Apple Home · \(count) Räume"
+    }
+
     @MainActor static func all(in store: LightStore) -> [Self] {
         store.homeScenes.map(Self.appleHome) + store.scenes.map(Self.hue)
     }
@@ -542,10 +604,10 @@ private struct QuickSceneTile: View {
                         .font(.headline)
                         .foregroundStyle(.white)
                         .lineLimit(2, reservesSpace: true)
-                    Text(scene.detail)
+                    Text(scene.quickDetail)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.82))
-                        .lineLimit(1)
+                        .lineLimit(2, reservesSpace: true)
                 }
                 .padding(.horizontal, 13)
                 .padding(.top, 11)
@@ -612,9 +674,9 @@ private struct SceneCatalogView: View {
     @State private var provider: HauslichtScene.Provider?
     @Environment(\.dismiss) private var dismiss
 
-    init(store: LightStore, initialRoom: String?, favoriteSceneIDs: Binding<[HauslichtScene.ID]>) {
+    init(store: LightStore, favoriteSceneIDs: Binding<[HauslichtScene.ID]>) {
         self.store = store
-        _room = State(initialValue: initialRoom)
+        _provider = State(initialValue: store.appleHomeAccess == .authorized && !store.homeScenes.isEmpty ? .appleHome : nil)
         _favoriteSceneIDs = favoriteSceneIDs
     }
 
@@ -628,17 +690,23 @@ private struct SceneCatalogView: View {
         }
     }
 
+    private var roomNames: RoomNames { RoomNames(store: store) }
+
     private var groups: [String] {
-        Set(scenes.flatMap(\.rooms))
+        let names = roomNames
+        return Set(scenes.flatMap(\.rooms).map(names.label(for:)))
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     private var displayedScenes: [HauslichtScene] {
-        scenes.filter { scene in
-            (room.map { scene.rooms.contains($0) } ?? true) &&
+        let names = roomNames
+        return scenes.filter { scene in
+            (room.map { names.matches(scene.rooms, selection: $0) } ?? true) &&
                 (provider == nil || scene.provider == provider) &&
                 (search.isEmpty || scene.name.localizedStandardContains(search)
-                    || scene.rooms.contains { $0.localizedStandardContains(search) })
+                    || scene.rooms.contains {
+                        $0.localizedStandardContains(search) || names.label(for: $0).localizedStandardContains(search)
+                    })
         }
     }
 
@@ -705,7 +773,13 @@ private struct SceneCatalogView: View {
             }
             .onChange(of: groups, initial: true) { _, names in
                 if let room, !names.contains(room) {
-                    self.room = nil
+                    let equivalent = roomNames.label(for: room)
+                    self.room = names.contains(equivalent) ? equivalent : nil
+                }
+            }
+            .onChange(of: providers, initial: true) { _, choices in
+                if let provider, !choices.contains(provider) {
+                    self.provider = nil
                 }
             }
         }
@@ -798,22 +872,7 @@ private struct SceneDetailView: View {
                             .foregroundStyle(HauslichtPalette.secondary)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    ForEach(groups[room] ?? []) { setting in
-                        HStack(alignment: .firstTextBaseline, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(setting.accessoryName).font(.subheadline.weight(.semibold))
-                                Text(setting.title).font(.caption).foregroundStyle(HauslichtPalette.secondary)
-                            }
-                            Spacer(minLength: 0)
-                            Text(setting.value)
-                                .font(.subheadline.weight(.medium))
-                                .multilineTextAlignment(.trailing)
-                        }
-                        .foregroundStyle(HauslichtPalette.ink)
-                        .padding(12)
-                        .background(HauslichtPalette.surface, in: RoundedRectangle(cornerRadius: 10))
-                        .accessibilityElement(children: .combine)
-                    }
+                    accessoryCards(for: groups[room] ?? [])
                 }
             }
             if homeScene.actionCount == 0 {
@@ -824,6 +883,42 @@ private struct SceneDetailView: View {
                 Text("Weitere Aktionen führt Apple Home beim Aktivieren der Szene aus.")
                     .font(.subheadline)
                     .foregroundStyle(HauslichtPalette.secondary)
+            }
+        }
+    }
+
+    private func accessoryCards(for settings: [AppleHomeSceneSetting]) -> some View {
+        let accessories = Dictionary(grouping: settings, by: \.accessoryID)
+        let ids = accessories.keys.sorted { left, right in
+            let firstName = accessories[left]?.first?.accessoryName ?? ""
+            let secondName = accessories[right]?.first?.accessoryName ?? ""
+            let comparison = firstName.localizedStandardCompare(secondName)
+            return comparison == .orderedSame ? left < right : comparison == .orderedAscending
+        }
+
+        return ForEach(ids, id: \.self) { id in
+            if let values = accessories[id], let first = values.first {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(first.accessoryName)
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(values) { setting in
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(setting.title)
+                                .font(.subheadline)
+                                .foregroundStyle(HauslichtPalette.secondary)
+                            Spacer(minLength: 0)
+                            Text(setting.value)
+                                .font(.subheadline.weight(.medium))
+                                .multilineTextAlignment(.trailing)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .foregroundStyle(HauslichtPalette.ink)
+                .padding(12)
+                .background(HauslichtPalette.surface, in: RoundedRectangle(cornerRadius: 10))
+                .accessibilityElement(children: .contain)
             }
         }
     }

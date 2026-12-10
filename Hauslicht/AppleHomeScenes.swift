@@ -21,6 +21,7 @@ struct AppleHomeScene: Identifiable, Equatable, Sendable {
 
 struct AppleHomeSceneSetting: Identifiable, Equatable, Sendable {
     let id: String
+    let accessoryID: String
     let accessoryName: String
     let roomName: String?
     let title: String
@@ -58,12 +59,15 @@ final class AppleHomeScenes: NSObject, HMHomeManagerDelegate, HMHomeDelegate {
             return
         }
 
-        let homes = manager.homes
+        let homes = manager.homes.map { home in
+            (home: home, scenes: home.actionSets.filter(Self.isScene))
+        }
+        let homesWithScenes = homes.filter { !$0.scenes.isEmpty }.count
         var records: [AppleHomeScene.ID: (home: HMHome, actionSet: HMActionSet)] = [:]
         var scenes: [AppleHomeScene] = []
-        for home in homes {
+        for (home, actionSets) in homes {
             home.delegate = self
-            for actionSet in home.actionSets where Self.isScene(actionSet) {
+            for actionSet in actionSets {
                 let id = "apple-home:\(home.uniqueIdentifier.uuidString):\(actionSet.uniqueIdentifier.uuidString)"
                 let settings = actionSet.actions.compactMap(Self.setting(for:)).sorted(by: Self.settingPrecedes)
                 let rooms = Set(settings.compactMap(\.roomName)).sorted(by: Self.namePrecedes)
@@ -72,7 +76,7 @@ final class AppleHomeScenes: NSObject, HMHomeManagerDelegate, HMHomeDelegate {
                     id: id,
                     name: actionSet.name,
                     roomNames: rooms,
-                    homeName: homes.count > 1 ? home.name : nil,
+                    homeName: homesWithScenes > 1 ? home.name : nil,
                     settings: settings,
                     actionCount: actionSet.actions.count
                 ))
@@ -108,6 +112,8 @@ final class AppleHomeScenes: NSObject, HMHomeManagerDelegate, HMHomeDelegate {
         let details = describe(characteristic, target: target)
         return AppleHomeSceneSetting(
             id: action.uniqueIdentifier.uuidString,
+            accessoryID: accessory?.uniqueIdentifier.uuidString ?? service?.uniqueIdentifier.uuidString
+                ?? action.uniqueIdentifier.uuidString,
             accessoryName: accessory?.name ?? service?.name ?? "Gerät",
             roomName: accessory?.room?.name,
             title: details.title,
