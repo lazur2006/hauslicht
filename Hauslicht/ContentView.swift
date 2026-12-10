@@ -94,7 +94,9 @@ struct ContentView: View {
         .sheet(isPresented: $showsConnection) {
             ConnectionView(store: store)
         }
-        .task { await store.reload() }
+        .task {
+            if scenePhase == .active { await store.reload() }
+        }
         .onChange(of: store.connectionURL) { _, _ in
             selectedRoom = nil
             expandedLightID = nil

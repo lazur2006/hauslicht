@@ -12,6 +12,9 @@
 		A10000000000000000000004 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* Assets.xcassets */; };
 		A10000000000000000000005 /* HueClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* HueClient.swift */; };
 		A10000000000000000000006 /* HueDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000008 /* HueDiscovery.swift */; };
+		A10000000000000000000007 /* RaySceneIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* RaySceneIntents.swift */; };
+		A10000000000000000000008 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000001 /* AppShortcuts.strings */; };
+		A10000000000000000000009 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000C /* Localizable.xcstrings */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -23,6 +26,10 @@
 		A20000000000000000000006 /* Hauslicht.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Hauslicht.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000000000000000000007 /* HueClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HueClient.swift; sourceTree = "<group>"; };
 		A20000000000000000000008 /* HueDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HueDiscovery.swift; sourceTree = "<group>"; };
+		A20000000000000000000009 /* RaySceneIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RaySceneIntents.swift; sourceTree = "<group>"; };
+		A2000000000000000000000A /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		A2000000000000000000000B /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
+		A2000000000000000000000C /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -51,7 +58,10 @@
 				A20000000000000000000003 /* LightService.swift */,
 				A20000000000000000000007 /* HueClient.swift */,
 				A20000000000000000000008 /* HueDiscovery.swift */,
+				A20000000000000000000009 /* RaySceneIntents.swift */,
 				A20000000000000000000004 /* Assets.xcassets */,
+				AA0000000000000000000001 /* AppShortcuts.strings */,
+				A2000000000000000000000C /* Localizable.xcstrings */,
 				A20000000000000000000005 /* Info.plist */,
 			);
 			path = Hauslicht;
@@ -119,6 +129,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000004 /* Assets.xcassets in Resources */,
+				A10000000000000000000008 /* AppShortcuts.strings in Resources */,
+				A10000000000000000000009 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -134,10 +146,23 @@
 				A10000000000000000000003 /* LightService.swift in Sources */,
 				A10000000000000000000005 /* HueClient.swift in Sources */,
 				A10000000000000000000006 /* HueDiscovery.swift in Sources */,
+				A10000000000000000000007 /* RaySceneIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		AA0000000000000000000001 /* AppShortcuts.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				A2000000000000000000000A /* de */,
+				A2000000000000000000000B /* en */,
+			);
+			name = AppShortcuts.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
 		A80000000000000000000001 /* Debug */ = {
@@ -170,7 +195,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Hauslicht/Info.plist;
@@ -179,7 +204,7 @@
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = afterglow.ray;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -194,7 +219,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 8;
+				CURRENT_PROJECT_VERSION = 9;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Hauslicht/Info.plist;
@@ -203,7 +228,7 @@
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
-				MARKETING_VERSION = 0.6.0;
+				MARKETING_VERSION = 0.7.0;
 				PRODUCT_BUNDLE_IDENTIFIER = afterglow.ray;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

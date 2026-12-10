@@ -41,6 +41,8 @@ struct OwnScene: Codable, Identifiable, Equatable, Sendable {
 
 @MainActor
 final class LightStore: ObservableObject {
+    static let shared = LightStore()
+
     enum Mode: Hashable {
         case demo
         case hueBridge
@@ -213,36 +215,51 @@ final class LightStore: ObservableObject {
     }
 
     func recall(_ scene: OwnScene) async {
-        guard let connection, isIdle,
-              let selected = ownScenes.first(where: { $0.id == scene.id }) else { return }
+        guard connection != nil, isIdle, ownScenes.contains(where: { $0.id == scene.id }) else { return }
         let currentID = connectionID
-        recallingSceneID = selected.id.uuidString
+        do {
+            try await activateOwnScene(id: scene.id)
+        } catch {
+            show(error, for: currentID)
+        }
+    }
+
+    func activateOwnScene(id: OwnScene.ID) async throws {
+        guard let connection else { throw OwnSceneError.bridgeRequired }
+        guard isIdle else { throw OwnSceneError.busy }
+        guard let selected = ownScenes.first(where: { $0.id == id }) else { throw OwnSceneError.sceneMissing }
+        try Task.checkCancellation()
+        let currentID = connectionID
+        recallingSceneID = id.uuidString
         startLightCommand()
         clearError()
         defer { finishRecalling(for: currentID) }
 
-        do {
-            var reloadCatalog = false
-            if let native = mirroredScene(for: selected) {
-                do {
-                    let start = Date()
-                    try await hueClient.recallScene(id: native.id, at: connection)
-                    guard connectionID == currentID, !Task.isCancelled else { return }
-                    let elapsed = Int(Date().timeIntervalSince(start) * 1_000)
-                    sceneLog.notice("Native Hue scene acknowledged in \(elapsed, privacy: .public) ms")
-                    applySceneTargets(selected.targets)
-                    refreshStatusAfterRecall(at: connection)
-                    return
-                } catch HueError.unsupportedBridge, HueError.requestRejected {
-                    // Reconcile before recreating a scene. A rejection can also be transient.
-                    reloadCatalog = true
-                }
-            }
-            defer { refreshStatusAfterRecall(at: connection, reloadCatalog: reloadCatalog) }
-            try await recallUsingLightCommands(selected, at: connection)
-        } catch {
-            show(error, for: currentID)
+        // Siri can start ray before any view has loaded the Hue catalogue.
+        if lights.isEmpty {
+            let catalogRevision = sceneCatalogRevision
+            let snapshot = try await hueClient.snapshot(from: connection)
+            try Task.checkCancellation()
+            apply(snapshot, catalogRevision: catalogRevision)
         }
+
+        var reloadCatalog = false
+        defer { refreshStatusAfterRecall(at: connection, reloadCatalog: reloadCatalog) }
+        if let native = mirroredScene(for: selected) {
+            do {
+                let start = Date()
+                try await hueClient.recallScene(id: native.id, at: connection)
+                try Task.checkCancellation()
+                let elapsed = Int(Date().timeIntervalSince(start) * 1_000)
+                sceneLog.notice("Native Hue scene acknowledged in \(elapsed, privacy: .public) ms")
+                applySceneTargets(selected.targets)
+                return
+            } catch HueError.unsupportedBridge, HueError.requestRejected {
+                // Reconcile before recreating a scene. A rejection can also be transient.
+                reloadCatalog = true
+            }
+        }
+        try await recallUsingLightCommands(selected, at: connection)
     }
 
     private func recallUsingLightCommands(_ scene: OwnScene, at connection: HueConnection) async throws {
@@ -334,6 +351,7 @@ final class LightStore: ObservableObject {
         obsoleteSceneMarkers.formUnion(Set(ownScenes.map(\.bridgeMarker)).subtracting(currentMarkers))
         obsoleteSceneMarkers.subtract(currentMarkers)
         ownScenes = ordered
+        RayAppShortcuts.updateAppShortcutParameters()
         scheduleSceneSync()
     }
 
@@ -526,7 +544,7 @@ final class LightStore: ObservableObject {
     ]
 }
 
-private enum OwnSceneArchive {
+enum OwnSceneArchive {
     static func decode(_ data: Data) throws -> [OwnScene] {
         guard let scenes = try? JSONDecoder().decode([OwnScene].self, from: data),
               Set(scenes.map(\.id)).count == scenes.count,
@@ -612,10 +630,11 @@ private enum HueConnectionKeychain {
     }
 }
 
-private enum OwnSceneError: LocalizedError {
+enum OwnSceneError: LocalizedError {
     case keychain
     case bridgeRequired
     case busy
+    case sceneMissing
     case nameRequired
     case noTargets
     case invalidArchive
@@ -632,6 +651,8 @@ private enum OwnSceneError: LocalizedError {
             "Verbinde ray mit deiner Hue Bridge."
         case .busy:
             "Warte, bis die aktuelle Hue-Aktion abgeschlossen ist."
+        case .sceneMissing:
+            "Diese Szene ist in ray nicht mehr gespeichert."
         case .nameRequired:
             "Gib der Szene einen Namen."
         case .noTargets:

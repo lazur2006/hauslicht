@@ -1,0 +1,126 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Another Hue action is in progress. Try again in a moment.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eine Hue-Aktion läuft bereits. Versuche es gleich noch einmal."
+          }
+        }
+      }
+    },
+    "I couldn't reach the Hue Bridge. Check your Wi-Fi connection.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Hue Bridge ist nicht erreichbar. Prüfe dein WLAN."
+          }
+        }
+      }
+    },
+    "Open ray and connect your Hue Bridge.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffne ray und verbinde deine Hue Bridge."
+          }
+        }
+      }
+    },
+    "Scene": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Szene"
+          }
+        }
+      }
+    },
+    "Start ${scene}": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${scene} starten"
+          }
+        }
+      }
+    },
+    "Start Scene": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Szene starten"
+          }
+        }
+      }
+    },
+    "Start a saved scene on your Hue Bridge.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starte eine gespeicherte Szene auf deiner Hue Bridge."
+          }
+        }
+      }
+    },
+    "Started %@.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ wurde gestartet."
+          }
+        }
+      }
+    },
+    "The scene couldn't be started. Check the connection in ray.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Szene konnte nicht gestartet werden. Prüfe die Verbindung in ray."
+          }
+        }
+      }
+    },
+    "The scene didn't reach all of its lights.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Szene hat nicht alle Lampen erreicht."
+          }
+        }
+      }
+    },
+    "This scene is no longer saved in ray.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Szene ist in ray nicht mehr gespeichert."
+          }
+        }
+      }
+    },
+    "Which scene should I start?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welche Szene soll ich starten?"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
