@@ -226,6 +226,11 @@ private extension HueClient {
     }
 
     struct Resource: Decodable {
+        private static let namedTypes: Set<String> = [
+            "device", "light", "scene", "smart_scene", "room", "zone", "grouped_light", "bridge_home",
+        ]
+        private static let ownedTypes: Set<String> = ["light", "grouped_light", "zigbee_connectivity"]
+
         struct Metadata: Decodable { let name: String? }
         struct Power: Decodable { let on: Bool }
         struct Dimming: Decodable { let brightness: Double? }
@@ -265,13 +270,14 @@ private extension HueClient {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             id = try values.decode(String.self, forKey: .id)
             type = try values.decode(String.self, forKey: .type)
-            metadata = try values.decodeIfPresent(Metadata.self, forKey: .metadata)
-            owner = try values.decodeIfPresent(ResourceReference.self, forKey: .owner)
-            group = try values.decodeIfPresent(ResourceReference.self, forKey: .group)
-            services = try values.decodeIfPresent([ResourceReference].self, forKey: .services)
+            metadata = Self.namedTypes.contains(type) ? try values.decodeIfPresent(Metadata.self, forKey: .metadata) : nil
+            owner = Self.ownedTypes.contains(type) ? try values.decodeIfPresent(ResourceReference.self, forKey: .owner) : nil
+            group = type == "scene" || type == "smart_scene"
+                ? try values.decodeIfPresent(ResourceReference.self, forKey: .group) : nil
+            services = type == "device" ? try values.decodeIfPresent([ResourceReference].self, forKey: .services) : nil
             on = type == "light" ? try values.decodeIfPresent(Power.self, forKey: .on) : nil
             dimming = type == "light" ? try values.decodeIfPresent(Dimming.self, forKey: .dimming) : nil
-            productData = try values.decodeIfPresent(ProductData.self, forKey: .productData)
+            productData = type == "device" ? try values.decodeIfPresent(ProductData.self, forKey: .productData) : nil
             connectivityStatus = type == "zigbee_connectivity"
                 ? try values.decodeIfPresent(String.self, forKey: .status) : nil
         }
