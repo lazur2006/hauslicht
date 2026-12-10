@@ -123,18 +123,25 @@ struct HueClient: Sendable {
 
     private func updateLight(id: String, with action: LightAction, at connection: HueConnection) async throws {
         guard UUID(uuidString: id) != nil else { throw HueError.invalidResource }
-        let _: [ResourceReference] = try await clip(
+        let result: [ResourceReference] = try await clip(
             .put, at: connection, path: ["light", id], body: try JSONEncoder().encode(action)
         )
+        guard result.contains(where: { $0.rtype == "light" && $0.rid.lowercased() == id.lowercased() }) else {
+            throw HueError.invalidResponse
+        }
     }
 
     func recallScene(id: String, isSmart: Bool = false, at connection: HueConnection) async throws {
         guard UUID(uuidString: id) != nil else { throw HueError.invalidResource }
+        let type = isSmart ? "smart_scene" : "scene"
         let action = SceneAction(recall: .init(action: isSmart ? "activate" : "active"))
-        let _: [ResourceReference] = try await clip(
-            .put, at: connection, path: [isSmart ? "smart_scene" : "scene", id],
+        let result: [ResourceReference] = try await clip(
+            .put, at: connection, path: [type, id],
             body: try JSONEncoder().encode(action)
         )
+        guard result.contains(where: { $0.rtype == type && $0.rid.lowercased() == id.lowercased() }) else {
+            throw HueError.invalidResponse
+        }
     }
 
     func createSceneZone(name: String, lightIDs: Set<String>, at connection: HueConnection) async throws -> HueSceneGroup {

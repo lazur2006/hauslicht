@@ -39,6 +39,36 @@ struct OwnScene: Codable, Identifiable, Equatable, Sendable {
     static let markerPrefix = "hl1-"
 }
 
+struct RaySiriSceneReference: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let groupName: String?
+    fileprivate let isSmart: Bool
+
+    fileprivate static let huePrefix = "hue:"
+}
+
+struct RaySiriLightReference: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let roomName: String?
+    let supportsDimming: Bool
+
+    fileprivate init(_ light: Light) {
+        id = light.id
+        name = light.name
+        roomName = light.roomName
+        supportsDimming = light.supportsDimming
+    }
+}
+
+enum RaySiriLightError: Error {
+    case lightMissing
+    case lightUnavailable
+    case dimmingUnsupported
+    case invalidBrightness
+}
+
 @MainActor
 final class LightStore: ObservableObject {
     static let shared = LightStore()
@@ -66,6 +96,7 @@ final class LightStore: ObservableObject {
     private var sceneCatalogRevision = 0
     private var sceneGroups: [HueSceneGroup] = []
     private var mirroredScenes: [HueScene] = []
+    private var siriCatalog: RaySiriCatalog?
     private var obsoleteSceneMarkers: Set<String> = []
     private var sceneSyncPending = false
     private var sceneSyncTask: Task<Void, Never>?
@@ -80,6 +111,7 @@ final class LightStore: ObservableObject {
     init() {
         if let saved = HueConnectionKeychain.load() {
             connection = saved
+            siriCatalog = RaySiriCatalog.load(for: saved)
             mode = .hueBridge
             lights = []
         }
@@ -149,6 +181,7 @@ final class LightStore: ObservableObject {
             devices = []
             mode = .demo
             clearError()
+            RayAppShortcuts.updateAppShortcutParameters()
         } catch {
             show(error, for: connectionID)
         }
@@ -158,18 +191,64 @@ final class LightStore: ObservableObject {
         guard let connection, isIdle,
               let selected = scenes.first(where: { $0.id == scene.id }) else { return }
         let currentID = connectionID
-        recallingSceneID = selected.id
+        do {
+            try await activateBridgeScene(id: selected.id, isSmart: selected.isSmart, at: connection)
+        } catch {
+            show(error, for: currentID)
+        }
+    }
+
+    func siriScenes() async throws -> [RaySiriSceneReference] {
+        let catalog: RaySiriCatalog?
+        do {
+            catalog = try await availableSiriCatalog()
+        } catch {
+            try Task.checkCancellation()
+            guard !ownScenes.isEmpty else { throw error }
+            catalog = nil
+        }
+        let local = ownScenes.map { scene in
+            RaySiriSceneReference(id: scene.id.uuidString, name: scene.name, groupName: nil, isSmart: false)
+        }
+        return local + (catalog?.scenes ?? [])
+    }
+
+    func siriLights() async throws -> [RaySiriLightReference] {
+        try await availableSiriCatalog()?.lights ?? []
+    }
+
+    func activateSiriScene(id: String) async throws {
+        if let ownID = UUID(uuidString: id) {
+            try await activateOwnScene(id: ownID)
+            return
+        }
+        guard let connection else { throw OwnSceneError.bridgeRequired }
+        guard isIdle else { throw OwnSceneError.busy }
+        let key = id.lowercased()
+        guard key.hasPrefix(RaySiriSceneReference.huePrefix) else { throw OwnSceneError.sceneMissing }
+        let currentID = connectionID
+        let catalog = try await availableSiriCatalog()
+        guard connectionID == currentID else { throw OwnSceneError.bridgeRequired }
+        guard let selected = catalog?.scenes.first(where: { $0.id == key }) else {
+            throw OwnSceneError.sceneMissing
+        }
+        let resourceID = String(key.dropFirst(RaySiriSceneReference.huePrefix.count))
+        try await activateBridgeScene(id: resourceID, isSmart: selected.isSmart, at: connection)
+    }
+
+    private func activateBridgeScene(id: String, isSmart: Bool, at connection: HueConnection) async throws {
+        guard isIdle else { throw OwnSceneError.busy }
+        try Task.checkCancellation()
+        let currentID = connectionID
+        recallingSceneID = id
         startLightCommand()
         clearError()
         defer { finishRecalling(for: currentID) }
 
-        do {
-            try await hueClient.recallScene(id: selected.id, isSmart: selected.isSmart, at: connection)
-            guard connectionID == currentID, !Task.isCancelled else { return }
-            refreshStatusAfterRecall(at: connection)
-        } catch {
-            show(error, for: currentID)
-        }
+        try await hueClient.recallScene(id: id, isSmart: isSmart, at: connection)
+        try Task.checkCancellation()
+        guard connectionID == currentID else { throw OwnSceneError.bridgeRequired }
+        refreshStatusAfterRecall(at: connection)
     }
 
     func importOwnScenes(_ data: Data) throws {
@@ -316,6 +395,30 @@ final class LightStore: ObservableObject {
         await update(light.id, on: brightness > 0, brightness: brightness)
     }
 
+    func controlSiriLight(id: String, on: Bool, brightness: Int? = nil) async throws {
+        guard let connection else { throw OwnSceneError.bridgeRequired }
+        guard isIdle else { throw OwnSceneError.busy }
+        guard brightness.map({ (0...100).contains($0) }) ?? true else {
+            throw RaySiriLightError.invalidBrightness
+        }
+        let currentID = connectionID
+        let key = id.lowercased()
+        let catalog = try await availableSiriCatalog()
+        guard connectionID == currentID else { throw OwnSceneError.bridgeRequired }
+        guard isIdle else { throw OwnSceneError.busy }
+        guard let selected = catalog?.lights.first(where: { $0.id.lowercased() == key }) else {
+            throw RaySiriLightError.lightMissing
+        }
+        let currentLight = lights.first { $0.id == selected.id }
+        guard currentLight?.isAvailable ?? true else { throw RaySiriLightError.lightUnavailable }
+        let shouldTurnOn = on && brightness != 0
+        if shouldTurnOn, brightness != nil, !selected.supportsDimming {
+            throw RaySiriLightError.dimmingUnsupported
+        }
+        try await sendLightUpdate(selected.id, on: shouldTurnOn, brightness: brightness, at: connection)
+        if currentLight == nil { refreshStatusAfterRecall(at: connection) }
+    }
+
     private func update(_ id: Light.ID, on: Bool, brightness: Int?) async {
         guard !isLoading, recallingSceneID == nil, !pendingIDs.contains(id),
               let index = lights.firstIndex(where: { $0.id == id }), lights[index].isAvailable,
@@ -327,6 +430,16 @@ final class LightStore: ObservableObject {
         }
 
         let currentID = connectionID
+        do {
+            try await sendLightUpdate(id, on: on, brightness: brightness, at: connection)
+        } catch {
+            show(error, for: currentID)
+        }
+    }
+
+    private func sendLightUpdate(_ id: Light.ID, on: Bool, brightness: Int?, at connection: HueConnection) async throws {
+        try Task.checkCancellation()
+        let currentID = connectionID
         startLightCommand()
         clearError()
         pendingIDs.insert(id)
@@ -335,13 +448,11 @@ final class LightStore: ObservableObject {
                 pendingIDs.remove(id)
             }
         }
-        do {
-            try await hueClient.setLight(id: id, on: on, brightness: brightness, at: connection)
-            guard connectionID == currentID, !Task.isCancelled,
-                  let currentIndex = lights.firstIndex(where: { $0.id == id }) else { return }
+        try await hueClient.setLight(id: id, on: on, brightness: brightness, at: connection)
+        try Task.checkCancellation()
+        guard connectionID == currentID else { throw OwnSceneError.bridgeRequired }
+        if let currentIndex = lights.firstIndex(where: { $0.id == id }) {
             applyPower(at: currentIndex, on: on, brightness: brightness)
-        } catch {
-            show(error, for: currentID)
         }
     }
 
@@ -376,15 +487,42 @@ final class LightStore: ObservableObject {
     private func apply(_ snapshot: HueSnapshot, catalogRevision: Int) {
         lights = snapshot.lights
         devices = snapshot.devices
+        if let connection { updateSiriCatalog(from: snapshot, at: connection) }
         if catalogRevision == sceneCatalogRevision {
-            let grouped = Dictionary(grouping: snapshot.scenes) { scene in
-                scene.appData?.count == 16 && scene.appData?.hasPrefix(OwnScene.markerPrefix) == true
-            }
+            let grouped = Dictionary(grouping: snapshot.scenes, by: Self.isMirroredScene)
             scenes = grouped[false] ?? []
             mirroredScenes = grouped[true] ?? []
             sceneGroups = snapshot.groups
         }
         scheduleSceneSync()
+    }
+
+    nonisolated private static func isMirroredScene(_ scene: HueScene) -> Bool {
+        scene.appData?.count == 16 && scene.appData?.hasPrefix(OwnScene.markerPrefix) == true
+    }
+
+    private func availableSiriCatalog() async throws -> RaySiriCatalog? {
+        guard let connection else { return nil }
+        if let siriCatalog { return siriCatalog }
+        let currentID = connectionID
+        let snapshot = try await hueClient.snapshot(from: connection)
+        try Task.checkCancellation()
+        guard connectionID == currentID else { throw OwnSceneError.bridgeRequired }
+        if siriCatalog == nil { updateSiriCatalog(from: snapshot, at: connection) }
+        return siriCatalog
+    }
+
+    private func updateSiriCatalog(from snapshot: HueSnapshot, at connection: HueConnection) {
+        let references = snapshot.scenes.filter { !Self.isMirroredScene($0) }.map { scene in
+            RaySiriSceneReference(id: RaySiriSceneReference.huePrefix + scene.id.lowercased(), name: scene.name,
+                                 groupName: scene.groupName, isSmart: scene.isSmart)
+        }
+        let current = RaySiriCatalog(certificateDigest: connection.certificateDigest, scenes: references,
+                                     lights: snapshot.lights.map(RaySiriLightReference.init))
+        guard current != siriCatalog else { return }
+        siriCatalog = current
+        current.save()
+        RayAppShortcuts.updateAppShortcutParameters()
     }
 
     private func resetSceneCatalog() {
@@ -395,6 +533,8 @@ final class LightStore: ObservableObject {
         sceneSyncPending = false
         sceneGroups = []
         mirroredScenes = []
+        siriCatalog = nil
+        RaySiriCatalog.remove()
         obsoleteSceneMarkers = []
         sceneCatalogRevision += 1
     }
@@ -519,6 +659,7 @@ final class LightStore: ObservableObject {
                     apply(snapshot, catalogRevision: catalogRevision)
                 } else {
                     lights = snapshot.lights
+                    updateSiriCatalog(from: snapshot, at: connection)
                 }
             } catch {
                 return
@@ -560,6 +701,35 @@ final class LightStore: ObservableObject {
         Light(id: "light.demo_schlafzimmer", name: "Schlafzimmer", isOn: false, brightnessPercent: 24,
               isAvailable: true, supportsDimming: true),
     ]
+}
+
+private struct RaySiriCatalog: Codable, Equatable {
+    let certificateDigest: Data
+    let scenes: [RaySiriSceneReference]
+    let lights: [RaySiriLightReference]
+
+    static func load(for connection: HueConnection) -> Self? {
+        guard let location = url, let data = try? Data(contentsOf: location),
+              let catalog = try? JSONDecoder().decode(Self.self, from: data),
+              catalog.certificateDigest == connection.certificateDigest else { return nil }
+        return catalog
+    }
+
+    func save() {
+        guard let location = Self.url, let data = try? JSONEncoder().encode(self) else { return }
+        try? FileManager.default.createDirectory(at: location.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: location, options: [.atomic, .completeFileProtection])
+    }
+
+    static func remove() {
+        guard let location = url else { return }
+        try? FileManager.default.removeItem(at: location)
+    }
+
+    private static var url: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("ray-siri-catalog.json")
+    }
 }
 
 enum OwnSceneArchive {

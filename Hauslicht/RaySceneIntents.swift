@@ -8,35 +8,41 @@ struct RaySceneEntity: AppEntity {
 
     let id: UUID
     let name: String
+    let referenceID: String
+    let groupName: String?
 
-    init(_ scene: OwnScene) {
-        id = scene.id
+    init?(_ scene: RaySiriSceneReference) {
+        guard let suffix = scene.id.split(separator: ":").last,
+              let id = UUID(uuidString: String(suffix)) else { return nil }
+        self.id = id
         name = scene.name
+        referenceID = scene.id
+        groupName = scene.groupName
     }
 
+    var names: [String] { RaySiriNames.scene(name, group: groupName) }
+
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(name)")
+        DisplayRepresentation(title: "\(name)", subtitle: groupName.map { "\($0)" },
+                              synonyms: names.dropFirst().map { "\($0)" })
     }
 }
 
 struct RaySceneQuery: EntityStringQuery {
     func entities(for identifiers: [UUID]) async throws -> [RaySceneEntity] {
-        let scenes = try OwnSceneArchive.load()
-        let byID = Dictionary(uniqueKeysWithValues: scenes.map { ($0.id, $0) })
-        return identifiers.compactMap { byID[$0].map(RaySceneEntity.init) }
+        let scenes = try await LightStore.shared.siriScenes().compactMap(RaySceneEntity.init)
+        let byID = Dictionary(scenes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return identifiers.compactMap { byID[$0] }
     }
 
     func entities(matching string: String) async throws -> [RaySceneEntity] {
-        let name = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return [] }
-        return try OwnSceneArchive.load().filter { scene in
-            scene.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-                               locale: .current) == .orderedSame
-        }.map(RaySceneEntity.init)
+        let scenes = try await LightStore.shared.siriScenes().compactMap(RaySceneEntity.init)
+        return RaySiriNames.matches(string, in: scenes, names: \.names)
     }
 
     func suggestedEntities() async throws -> [RaySceneEntity] {
-        try OwnSceneArchive.load().map(RaySceneEntity.init)
+        try await LightStore.shared.siriScenes().prefix(RaySiriNames.sceneShortcutLimit)
+            .compactMap(RaySceneEntity.init)
     }
 }
 
@@ -57,7 +63,7 @@ struct StartRaySceneIntent: AppIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
         try await runHueIntent {
-            try await LightStore.shared.activateOwnScene(id: scene.id)
+            try await LightStore.shared.activateSiriScene(id: scene.referenceID)
         }
         return .result(dialog: "Started \(scene.name).")
     }
@@ -79,7 +85,7 @@ struct TurnOffRayLightsIntent: AppIntent {
     }
 }
 
-private func runHueIntent(_ action: () async throws -> Void) async throws {
+func runHueIntent(_ action: () async throws -> Void) async throws {
     do {
         try await action()
     } catch OwnSceneError.sceneMissing {
@@ -92,6 +98,14 @@ private func runHueIntent(_ action: () async throws -> Void) async throws {
         throw RaySceneIntentError.unreachable
     } catch OwnSceneError.unavailableTargets(_, _), OwnSceneError.activationFailed(_, _) {
         throw RaySceneIntentError.unavailableLights
+    } catch RaySiriLightError.lightMissing {
+        throw RaySceneIntentError.lightMissing
+    } catch RaySiriLightError.lightUnavailable {
+        throw RaySceneIntentError.lightUnavailable
+    } catch RaySiriLightError.dimmingUnsupported {
+        throw RaySceneIntentError.dimmingUnsupported
+    } catch RaySiriLightError.invalidBrightness {
+        throw RaySceneIntentError.invalidBrightness
     } catch is CancellationError {
         throw CancellationError()
     } catch {
@@ -112,7 +126,12 @@ struct RayAppShortcuts: AppShortcutsProvider {
                 "Activate \(\.$scene) with \(.applicationName)",
                 "\(\.$scene) in \(.applicationName)",
                 "Start \(\.$scene) with \(.applicationName)",
-                "Start a scene with \(.applicationName)"
+                "Start a scene with \(.applicationName)",
+                "Start \(\.$scene) using \(.applicationName)",
+                "Run \(\.$scene) using \(.applicationName)",
+                "Set \(\.$scene) using \(.applicationName)",
+                "Switch to \(\.$scene) using \(.applicationName)",
+                "Turn on \(\.$scene) using \(.applicationName)"
             ],
             shortTitle: "Start Scene",
             systemImageName: "sparkles"
@@ -127,11 +146,51 @@ struct RayAppShortcuts: AppShortcutsProvider {
             shortTitle: "Turn Off All Lights",
             systemImageName: "lightbulb.slash"
         )
+        AppShortcut(
+            intent: TurnOnRayLightIntent(),
+            phrases: [
+                "Turn \(\.$light) on using \(.applicationName)",
+                "Switch on \(\.$light) using \(.applicationName)",
+                "Switch a light on using \(.applicationName)"
+            ],
+            shortTitle: "Turn On Light",
+            systemImageName: "lightbulb"
+        )
+        AppShortcut(
+            intent: TurnOffRayLightIntent(),
+            phrases: [
+                "Turn \(\.$light) off using \(.applicationName)",
+                "Switch off \(\.$light) using \(.applicationName)",
+                "Switch a light off using \(.applicationName)"
+            ],
+            shortTitle: "Turn Off Light",
+            systemImageName: "lightbulb.slash"
+        )
+        AppShortcut(
+            intent: SetRayLightLevelIntent(),
+            phrases: [
+                "Turn \(\.$level) using \(.applicationName)",
+                "Set \(\.$level) using \(.applicationName)",
+                "Dim \(\.$level) using \(.applicationName)"
+            ],
+            shortTitle: "Set Light Brightness",
+            systemImageName: "light.max"
+        )
+        AppShortcut(
+            intent: AdjustRayLightBrightnessIntent(),
+            phrases: [
+                "Set the brightness of \(\.$light) using \(.applicationName)",
+                "Set a light's brightness using \(.applicationName)"
+            ],
+            shortTitle: "Adjust Light Brightness",
+            systemImageName: "slider.horizontal.3"
+        )
     }
 }
 
 private enum RaySceneIntentError: Error, CustomLocalizedStringResourceConvertible {
     case sceneMissing, bridgeRequired, busy, unreachable, unavailableLights, failed
+    case lightMissing, lightUnavailable, dimmingUnsupported, invalidBrightness
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
@@ -141,6 +200,10 @@ private enum RaySceneIntentError: Error, CustomLocalizedStringResourceConvertibl
         case .unreachable: "I couldn't reach the Hue Bridge. Check your Wi-Fi connection."
         case .unavailableLights: "The scene didn't reach all of its lights."
         case .failed: "I couldn't send the command. Check the connection in ray."
+        case .lightMissing: "This light is no longer available in ray."
+        case .lightUnavailable: "This light is offline."
+        case .dimmingUnsupported: "This light cannot be dimmed."
+        case .invalidBrightness: "Use a whole number from 0 to 100."
         }
     }
 }

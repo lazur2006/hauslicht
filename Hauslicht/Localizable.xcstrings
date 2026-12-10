@@ -1,12 +1,42 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Adjust Light Brightness": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lampenhelligkeit ändern"
+          }
+        }
+      }
+    },
     "Another Hue action is in progress. Try again in a moment.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Eine Hue-Aktion läuft bereits. Versuche es gleich noch einmal."
+          }
+        }
+      }
+    },
+    "Brightness": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Helligkeit"
+          }
+        }
+      }
+    },
+    "Brightness Preset": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Helligkeitsstufe"
           }
         }
       }
@@ -41,6 +71,26 @@
         }
       }
     },
+    "Light": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lampe"
+          }
+        }
+      }
+    },
+    "Light and Brightness": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lampe und Helligkeit"
+          }
+        }
+      }
+    },
     "Open ray and connect your Hue Bridge.": {
       "localizations": {
         "de": {
@@ -57,6 +107,56 @@
           "stringUnit": {
             "state": "translated",
             "value": "Szene"
+          }
+        }
+      }
+    },
+    "Set ${level}": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${level} einstellen"
+          }
+        }
+      }
+    },
+    "Set ${light} to ${percent} percent": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${light} auf ${percent} Prozent einstellen"
+          }
+        }
+      }
+    },
+    "Set %@ to %lld percent.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ist auf %lld Prozent eingestellt."
+          }
+        }
+      }
+    },
+    "Set Light Brightness": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lampenhelligkeit einstellen"
+          }
+        }
+      }
+    },
+    "Set a light to a brightness percentage.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stelle die Helligkeit einer Lampe in Prozent ein."
           }
         }
       }
@@ -111,6 +211,36 @@
         }
       }
     },
+    "This light cannot be dimmed.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Lampe lässt sich nicht dimmen."
+          }
+        }
+      }
+    },
+    "This light is no longer available in ray.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Lampe ist in ray nicht mehr verfügbar."
+          }
+        }
+      }
+    },
+    "This light is offline.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diese Lampe ist offline."
+          }
+        }
+      }
+    },
     "This scene is no longer saved in ray.": {
       "localizations": {
         "de": {
@@ -131,12 +261,132 @@
         }
       }
     },
+    "Turn Off Light": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lampe ausschalten"
+          }
+        }
+      }
+    },
+    "Turn On Light": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lampe einschalten"
+          }
+        }
+      }
+    },
+    "Turn off ${light}": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${light} ausschalten"
+          }
+        }
+      }
+    },
+    "Turn off a light connected to your Hue Bridge.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schalte eine mit deiner Hue Bridge verbundene Lampe aus."
+          }
+        }
+      }
+    },
     "Turn off all lights connected to your Hue Bridge.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Schalte alle mit deiner Hue Bridge verbundenen Lampen aus."
+          }
+        }
+      }
+    },
+    "Turn on ${light}": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "${light} einschalten"
+          }
+        }
+      }
+    },
+    "Turn on a light connected to your Hue Bridge.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schalte eine mit deiner Hue Bridge verbundene Lampe ein."
+          }
+        }
+      }
+    },
+    "Turned off %@.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ist aus."
+          }
+        }
+      }
+    },
+    "Turned on %@.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ist an."
+          }
+        }
+      }
+    },
+    "Use a whole number from 0 to 100.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenne eine ganze Zahl zwischen 0 und 100."
+          }
+        }
+      }
+    },
+    "What brightness percentage?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wie viel Prozent Helligkeit?"
+          }
+        }
+      }
+    },
+    "Which light and brightness?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welche Lampe und welche Helligkeit?"
+          }
+        }
+      }
+    },
+    "Which light?": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Welche Lampe?"
           }
         }
       }
