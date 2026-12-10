@@ -34,8 +34,12 @@ struct TransferLight: Codable {
     let room: String?
     let legacyID: String?
     let hardwareID: String?
+    let bridgeDeviceID: String?
     let model: String?
     let gamut: Gamut?
+    let currentOn: Bool?
+    let currentBrightness: Double?
+    let currentMirek: Int?
 
     struct Gamut: Codable {
         let red: Point
@@ -87,7 +91,9 @@ struct HueClient: Sendable {
             let model = resource.owner.flatMap { byID[$0.rid]?.productData?.modelID }
             return TransferLight(id: light.id, name: light.name, room: light.roomName, legacyID: resource.legacyID,
                                  hardwareID: resource.owner.flatMap { connectivity[$0.rid] },
-                                 model: model, gamut: resource.color?.gamut)
+                                 bridgeDeviceID: resource.owner?.rid, model: model, gamut: resource.color?.gamut,
+                                 currentOn: resource.on?.on, currentBrightness: resource.dimming?.brightness,
+                                 currentMirek: resource.transferTemperature?.mirek)
         }
     }
 
@@ -274,6 +280,7 @@ private extension HueClient {
         struct Power: Decodable { let on: Bool }
         struct Dimming: Decodable { let brightness: Double? }
         struct Color: Decodable { let gamut: TransferLight.Gamut? }
+        struct TransferTemperature: Decodable { let mirek: Int? }
         struct ProductData: Decodable {
             let modelID: String?
             let productName: String?
@@ -298,6 +305,7 @@ private extension HueClient {
         let legacyID: String?
         let macAddress: String?
         let color: Color?
+        let transferTemperature: TransferTemperature?
 
         var name: String? {
             guard let name = metadata?.name?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -311,6 +319,7 @@ private extension HueClient {
             case legacyID = "id_v1"
             case macAddress = "mac_address"
             case color
+            case transferTemperature = "color_temperature"
         }
 
         init(from decoder: Decoder) throws {
@@ -332,6 +341,8 @@ private extension HueClient {
             macAddress = type == "zigbee_connectivity"
                 ? try values.decodeIfPresent(String.self, forKey: .macAddress) : nil
             color = type == "light" ? try values.decodeIfPresent(Color.self, forKey: .color) : nil
+            transferTemperature = type == "light"
+                ? try values.decodeIfPresent(TransferTemperature.self, forKey: .transferTemperature) : nil
         }
     }
 

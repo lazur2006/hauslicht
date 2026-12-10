@@ -17,6 +17,7 @@ struct TransferCharacteristic: Encodable {
     let serial: String?
     let kind: String
     let value: Double
+    let current: Double?
 }
 
 enum AppleHomeAccess: Equatable {
@@ -120,7 +121,8 @@ final class AppleHomeScenes: NSObject, HMHomeManagerDelegate, HMHomeDelegate {
         actionSets.map { id, record in
             let targets = record.actionSet.actions.compactMap { action -> TransferCharacteristic? in
                 guard let write = action as? HMCharacteristicWriteAction<NSNumber>,
-                      let service = write.characteristic.service, let accessory = service.accessory
+                      let service = write.characteristic.service, let accessory = service.accessory,
+                      let target = (write.targetValue as AnyObject) as? NSNumber
                 else { return nil }
                 let kind: String
                 switch write.characteristic.characteristicType {
@@ -137,7 +139,8 @@ final class AppleHomeScenes: NSObject, HMHomeManagerDelegate, HMHomeDelegate {
                 return TransferCharacteristic(
                     accessoryID: accessory.uniqueIdentifier.uuidString, serviceID: service.uniqueIdentifier.uuidString,
                     name: accessory.name, room: accessory.room?.name, model: model ?? accessory.model,
-                    serial: serial, kind: kind, value: write.targetValue.doubleValue
+                    serial: serial, kind: kind, value: target.doubleValue,
+                    current: (write.characteristic.value as? NSNumber)?.doubleValue
                 )
             }
             return TransferScene(id: id, name: record.actionSet.name, targets: targets,
