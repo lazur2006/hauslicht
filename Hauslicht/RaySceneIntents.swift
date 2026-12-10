@@ -7,9 +7,15 @@ struct RaySceneEntity: AppEntity {
     static let defaultQuery = RaySceneQuery()
 
     let id: UUID
-    let name: String
+#if RAY_SIRI_AI_PREVIEW
+    @Property(title: "Scene Name", description: "The saved name of the lighting scene in ray.")
+#endif
+    var name: String
     let referenceID: String
-    let groupName: String?
+#if RAY_SIRI_AI_PREVIEW
+    @Property(title: "Room", description: "The Hue room or zone used to distinguish similarly named items.")
+#endif
+    var groupName: String?
 
     init?(_ scene: RaySiriSceneReference) {
         guard let suffix = scene.id.split(separator: ":").last,
@@ -28,33 +34,42 @@ struct RaySceneEntity: AppEntity {
     }
 }
 
-struct RaySceneQuery: EntityStringQuery {
+struct RaySceneQuery: EntityStringQuery, EnumerableEntityQuery {
+    func allEntities() async throws -> [RaySceneEntity] {
+        try await LightStore.shared.siriScenes().compactMap(RaySceneEntity.init)
+    }
+
     func entities(for identifiers: [UUID]) async throws -> [RaySceneEntity] {
-        let scenes = try await LightStore.shared.siriScenes().compactMap(RaySceneEntity.init)
+        let scenes = try await allEntities()
         let byID = Dictionary(scenes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return identifiers.compactMap { byID[$0] }
     }
 
     func entities(matching string: String) async throws -> [RaySceneEntity] {
-        let scenes = try await LightStore.shared.siriScenes().compactMap(RaySceneEntity.init)
+        let scenes = try await allEntities()
         return RaySiriNames.matches(string, in: scenes, names: \.names)
     }
 
     func suggestedEntities() async throws -> [RaySceneEntity] {
-        try await LightStore.shared.siriScenes().prefix(RaySiriNames.sceneShortcutLimit)
-            .compactMap(RaySceneEntity.init)
+        Array(try await allEntities().prefix(RaySiriNames.sceneShortcutLimit))
     }
 }
 
+#if RAY_SIRI_AI_PREVIEW
+@AppIntent(.tool)
+#endif
 struct StartRaySceneIntent: AppIntent {
     static let title: LocalizedStringResource = "Start Scene"
-    static let description = IntentDescription("Start a saved scene on your Hue Bridge.")
+    static let description = IntentDescription(
+        "Activate a saved ray or Philips Hue scene by name, optionally qualified by its room. Use this for requests such as starting, running, setting, or switching to a scene."
+    )
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
     @available(iOS 26.0, *)
     static let supportedModes: IntentModes = .background
 
-    @Parameter(title: "Scene", requestValueDialog: "Which scene should I start?")
+    @Parameter(title: "Scene", description: "The name of a saved lighting scene. Use its room if more than one has the same name.",
+               requestValueDialog: "Which scene should I start?")
     var scene: RaySceneEntity
 
     static var parameterSummary: some ParameterSummary {
@@ -69,9 +84,12 @@ struct StartRaySceneIntent: AppIntent {
     }
 }
 
+#if RAY_SIRI_AI_PREVIEW
+@AppIntent(.tool)
+#endif
 struct TurnOffRayLightsIntent: AppIntent {
     static let title: LocalizedStringResource = "Turn Off All Lights"
-    static let description = IntentDescription("Turn off all lights connected to your Hue Bridge.")
+    static let description = IntentDescription("Switch off every light connected to the Philips Hue Bridge paired with ray.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
 
     @available(iOS 26.0, *)

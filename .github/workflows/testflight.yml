@@ -2,6 +2,11 @@ name: Upload to TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      siri_ai_preview:
+        description: Build for the Siri AI Developer Preview (internal TestFlight only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,11 +17,11 @@ concurrency:
 
 jobs:
   upload:
-    runs-on: macos-15
+    runs-on: ${{ inputs.siri_ai_preview && 'xcode-27' || 'macos-15' }}
     timeout-minutes: 30
     environment: testflight
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      SIRI_AI_PREVIEW: ${{ inputs.siri_ai_preview }}
       TESTFLIGHT_BUNDLE_ID: afterglow.ray
     defaults:
       run:
@@ -26,6 +31,26 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          if [[ "$SIRI_AI_PREVIEW" != true ]]; then
+            echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          shopt -s nullglob
+          for xcode in /Applications/Xcode*.app; do
+            developer_dir="$xcode/Contents/Developer"
+            sdk_version=$(DEVELOPER_DIR="$developer_dir" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null) || continue
+            if [[ $sdk_version =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]] &&
+               (( BASH_REMATCH[1] > 27 || (BASH_REMATCH[1] == 27 && BASH_REMATCH[2] >= 3) )); then
+              echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          done
+          echo 'This runner does not have Xcode with the iOS 27.3 SDK or later, required for the Siri AI Developer Preview.' >&2
+          exit 1
 
       - name: Install distribution signing assets
         env:
@@ -84,6 +109,15 @@ jobs:
           profile_name="$(plutil -extract Name raw "$profile_plist")"
           archive="$signing_dir/Hauslicht.xcarchive"
 
+          preview_settings=()
+          if [[ "$SIRI_AI_PREVIEW" == true ]]; then
+            preview_settings=(
+              SWIFT_ACTIVE_COMPILATION_CONDITIONS=RAY_SIRI_AI_PREVIEW
+              IPHONEOS_DEPLOYMENT_TARGET=27.3
+              'RAY_HOME_SIRI_ALIAS=Mein Zuhause'
+              'RAY_SIRI_SECONDARY_ALIAS=My Home'
+            )
+          fi
           xcodebuild archive \
             -project Hauslicht.xcodeproj \
             -scheme Hauslicht \
@@ -94,7 +128,8 @@ jobs:
             CODE_SIGN_IDENTITY='Apple Distribution' \
             DEVELOPMENT_TEAM="$team" \
             PRODUCT_BUNDLE_IDENTIFIER="$TESTFLIGHT_BUNDLE_ID" \
-            PROVISIONING_PROFILE_SPECIFIER="$profile_name"
+            PROVISIONING_PROFILE_SPECIFIER="$profile_name" \
+            "${preview_settings[@]}"
 
           app="$archive/Products/Applications/Hauslicht.app"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = "$TESTFLIGHT_BUNDLE_ID"
@@ -125,6 +160,9 @@ jobs:
               }, options)
           PY
 
+          if [[ "$SIRI_AI_PREVIEW" == true ]]; then
+            plutil -insert testFlightInternalTestingOnly -bool YES "$export_options"
+          fi
           xcodebuild -exportArchive \
             -archivePath "$archive" \
             -exportOptionsPlist "$export_options" \

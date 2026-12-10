@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Activate a saved ray or Philips Hue scene by name, optionally qualified by its room. Use this for requests such as starting, running, setting, or switching to a scene.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktiviere eine in ray oder Philips Hue gespeicherte Szene anhand ihres Namens und bei Bedarf des Raums. Verwende diese Aktion, um eine Szene zu starten, auszuführen, einzustellen oder zu ihr zu wechseln."
+          }
+        }
+      }
+    },
     "Adjust Light Brightness": {
       "localizations": {
         "de": {
@@ -81,6 +91,16 @@
         }
       }
     },
+    "Light Name": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lampenname"
+          }
+        }
+      }
+    },
     "Light and Brightness": {
       "localizations": {
         "de": {
@@ -101,12 +121,32 @@
         }
       }
     },
+    "Room": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Raum"
+          }
+        }
+      }
+    },
     "Scene": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Szene"
+          }
+        }
+      }
+    },
+    "Scene Name": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Szenenname"
           }
         }
       }
@@ -161,6 +201,16 @@
         }
       }
     },
+    "Set the brightness of one dimmable lamp connected to the Philips Hue Bridge paired with ray. Use this for requests such as set the desk lamp to 37 percent using ray or my home. Zero percent switches the light off.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stelle die Helligkeit einer dimmbaren Lampe ein, die mit der in ray gekoppelten Philips Hue Bridge verbunden ist. Verwende diese Aktion für Befehle wie „Stelle die Schreibtischlampe mit ray oder My Home auf 37 Prozent“. Null Prozent schaltet die Lampe aus."
+          }
+        }
+      }
+    },
     "Start ${scene}": {
       "localizations": {
         "de": {
@@ -197,6 +247,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ wurde gestartet."
+          }
+        }
+      }
+    },
+    "Switch off every light connected to the Philips Hue Bridge paired with ray.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schalte alle Lampen aus, die mit der in ray gekoppelten Philips Hue Bridge verbunden sind."
+          }
+        }
+      }
+    },
+    "Switch off one lamp or light on the Philips Hue Bridge paired with ray.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schalte eine einzelne Lampe aus, die mit der in ray gekoppelten Philips Hue Bridge verbunden ist."
+          }
+        }
+      }
+    },
+    "Switch on one lamp or light on the Philips Hue Bridge paired with ray. To set a percentage, use the brightness action.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schalte eine einzelne Lampe ein, die mit der in ray gekoppelten Philips Hue Bridge verbunden ist. Verwende für Prozentangaben die Aktion zum Einstellen der Helligkeit."
+          }
+        }
+      }
+    },
+    "The Hue room or zone used to distinguish similarly named items.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Hue-Raum oder die Hue-Zone zur Unterscheidung gleichnamiger Einträge."
+          }
+        }
+      }
+    },
+    "The exact whole-number brightness percentage from 0 to 100. Do not substitute a different percentage.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der genaue Helligkeitswert als ganze Zahl von 0 bis 100 Prozent. Übernimm den genannten Prozentwert unverändert."
+          }
+        }
+      }
+    },
+    "The name of a saved lighting scene. Use its room if more than one has the same name.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Name einer gespeicherten Lichtszene. Gib bei mehreren gleichnamigen Szenen den Raum an."
+          }
+        }
+      }
+    },
+    "The name of the lamp or light as shown in ray.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Name der Lampe, wie er in ray angezeigt wird."
+          }
+        }
+      }
+    },
+    "The name of the lamp or light, optionally with its room. For example, desk lamp or Schreibtischlampe.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Name der Lampe, bei Bedarf mit Raumangabe. Beispiele sind Schreibtischlampe und Desk Lamp."
+          }
+        }
+      }
+    },
+    "The saved name of the lighting scene in ray.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der in ray gespeicherte Name der Lichtszene."
           }
         }
       }

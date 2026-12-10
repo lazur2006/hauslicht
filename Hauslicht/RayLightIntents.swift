@@ -60,8 +60,14 @@ struct RayLampEntity: AppEntity {
     static let defaultQuery = RayLampQuery()
 
     let id: String
-    let name: String
-    let roomName: String?
+#if RAY_SIRI_AI_PREVIEW
+    @Property(title: "Light Name", description: "The name of the lamp or light as shown in ray.")
+#endif
+    var name: String
+#if RAY_SIRI_AI_PREVIEW
+    @Property(title: "Room", description: "The Hue room or zone used to distinguish similarly named items.")
+#endif
+    var roomName: String?
     let supportsDimming: Bool
 
     init(_ light: RaySiriLightReference) {
@@ -79,27 +85,28 @@ struct RayLampEntity: AppEntity {
     }
 }
 
-struct RayLampQuery: EntityStringQuery {
-    fileprivate func lights() async throws -> [RayLampEntity] {
+struct RayLampQuery: EntityStringQuery, EnumerableEntityQuery {
+    func allEntities() async throws -> [RayLampEntity] {
         try await LightStore.shared.siriLights().map(RayLampEntity.init)
     }
 
     func entities(for identifiers: [String]) async throws -> [RayLampEntity] {
-        let byID = Dictionary(try await lights().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(try await allEntities().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return identifiers.compactMap { byID[$0] }
     }
 
     func entities(matching string: String) async throws -> [RayLampEntity] {
-        let matches = RaySiriNames.matches(string, in: try await lights(), names: \.names)
+        let lights = try await allEntities()
+        let matches = RaySiriNames.matches(string, in: lights, names: \.names)
         if !matches.isEmpty { return matches }
         for article in ["the ", "die ", "den ", "das "] where string.lowercased().hasPrefix(article) {
-            return RaySiriNames.matches(String(string.dropFirst(article.count)), in: try await lights(), names: \.names)
+            return RaySiriNames.matches(String(string.dropFirst(article.count)), in: lights, names: \.names)
         }
         return []
     }
 
     func suggestedEntities() async throws -> [RayLampEntity] {
-        Array(try await lights().prefix(RaySiriNames.lightShortcutLimit))
+        Array(try await allEntities().prefix(RaySiriNames.lightShortcutLimit))
     }
 }
 
@@ -127,7 +134,7 @@ struct RayLightLevelQuery: EntityStringQuery {
     private static let levels = commonLevels + (0...100).filter { !commonLevels.contains($0) }
 
     func entities(for identifiers: [String]) async throws -> [RayLightLevelEntity] {
-        let lights = try await RayLampQuery().lights()
+        let lights = try await RayLampQuery().allEntities()
         let byID = Dictionary(lights.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return identifiers.compactMap { id in
             let parts = id.split(separator: ":", omittingEmptySubsequences: false)
@@ -164,13 +171,19 @@ struct RayLightLevelQuery: EntityStringQuery {
     }
 }
 
+#if RAY_SIRI_AI_PREVIEW
+@AppIntent(.tool)
+#endif
 struct TurnOnRayLightIntent: AppIntent {
     static let title: LocalizedStringResource = "Turn On Light"
-    static let description = IntentDescription("Turn on a light connected to your Hue Bridge.")
+    static let description = IntentDescription(
+        "Switch on one lamp or light on the Philips Hue Bridge paired with ray. To set a percentage, use the brightness action."
+    )
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     @available(iOS 26.0, *) static let supportedModes: IntentModes = .background
 
-    @Parameter(title: "Light", requestValueDialog: "Which light?") var light: RayLampEntity
+    @Parameter(title: "Light", description: "The name of the lamp or light, optionally with its room. For example, desk lamp or Schreibtischlampe.",
+               requestValueDialog: "Which light?") var light: RayLampEntity
 
     static var parameterSummary: some ParameterSummary { Summary("Turn on \(\.$light)") }
 
@@ -180,13 +193,17 @@ struct TurnOnRayLightIntent: AppIntent {
     }
 }
 
+#if RAY_SIRI_AI_PREVIEW
+@AppIntent(.tool)
+#endif
 struct TurnOffRayLightIntent: AppIntent {
     static let title: LocalizedStringResource = "Turn Off Light"
-    static let description = IntentDescription("Turn off a light connected to your Hue Bridge.")
+    static let description = IntentDescription("Switch off one lamp or light on the Philips Hue Bridge paired with ray.")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     @available(iOS 26.0, *) static let supportedModes: IntentModes = .background
 
-    @Parameter(title: "Light", requestValueDialog: "Which light?") var light: RayLampEntity
+    @Parameter(title: "Light", description: "The name of the lamp or light, optionally with its room. For example, desk lamp or Schreibtischlampe.",
+               requestValueDialog: "Which light?") var light: RayLampEntity
 
     static var parameterSummary: some ParameterSummary { Summary("Turn off \(\.$light)") }
 
@@ -213,14 +230,21 @@ struct SetRayLightLevelIntent: AppIntent {
     }
 }
 
+#if RAY_SIRI_AI_PREVIEW
+@AppIntent(.tool)
+#endif
 struct AdjustRayLightBrightnessIntent: AppIntent {
     static let title: LocalizedStringResource = "Adjust Light Brightness"
-    static let description = IntentDescription("Set a light to a brightness percentage.")
+    static let description = IntentDescription(
+        "Set the brightness of one dimmable lamp connected to the Philips Hue Bridge paired with ray. Use this for requests such as set the desk lamp to 37 percent using ray or my home. Zero percent switches the light off."
+    )
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     @available(iOS 26.0, *) static let supportedModes: IntentModes = .background
 
-    @Parameter(title: "Light", requestValueDialog: "Which light?") var light: RayLampEntity
-    @Parameter(title: "Brightness", inclusiveRange: (0, 100), requestValueDialog: "What brightness percentage?")
+    @Parameter(title: "Light", description: "The name of the lamp or light, optionally with its room. For example, desk lamp or Schreibtischlampe.",
+               requestValueDialog: "Which light?") var light: RayLampEntity
+    @Parameter(title: "Brightness", description: "The exact whole-number brightness percentage from 0 to 100. Do not substitute a different percentage.",
+               inclusiveRange: (0, 100), requestValueDialog: "What brightness percentage?")
     var percent: Int
 
     static var parameterSummary: some ParameterSummary { Summary("Set \(\.$light) to \(\.$percent) percent") }
