@@ -86,8 +86,23 @@ jq -e --arg sha "$sha" --arg branch "$branch" --arg workflow ".github/workflows/
         (.path | split("@")[0]) == $workflow' <<< "$run" >/dev/null ||
     fail "GitHub did not confirm the requested workflow, branch and commit for $run_url."
 
-timeout 45m gh run watch "$run_id" --repo "github.com/$repo" --exit-status --interval 6 ||
-    fail "The build failed or the 45-minute wait expired. See $run_url."
+deadline=$((SECONDS + 45 * 60))
+previous_status=
+while (( SECONDS < deadline )); do
+    status=$(jq -r '.status // empty' <<< "$run")
+    if [[ $status == completed ]]; then
+        jq -e '.conclusion == "success"' <<< "$run" >/dev/null ||
+            fail "The build ended with $(jq -r '.conclusion' <<< "$run"). See $run_url."
+        break
+    fi
+    if [[ -n $status && $status != "$previous_status" ]]; then
+        printf 'ray: build %s\n' "$status"
+        previous_status=$status
+    fi
+    sleep 6
+    run=$(timeout 15s gh api --hostname github.com "$run_path" 2>/dev/null || true)
+done
+[[ ${status:-} == completed ]] || fail "The 45-minute wait expired. See $run_url."
 
 gh run download "$run_id" --repo "github.com/$repo" --name ray-device --dir "$scratch/artifact" ||
     fail "Could not download the encrypted artifact from $run_url."
