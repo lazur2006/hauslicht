@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+umask 077
+
+repo=lazur2006/hauslicht
+branch=ray-testflight
+workflow=device-build.yml
+bundle_id=afterglow.ray
+
+fail() {
+    printf 'ray: %s\n' "$*" >&2
+    exit 1
+}
+
+if [[ $# -eq 1 && ( $1 == -h || $1 == --help ) ]]; then
+    printf 'Usage: %s\nBuild the committed ray-testflight branch and install it on one USB-connected iPhone.\n' "$0"
+    exit 0
+fi
+[[ $# -eq 0 ]] || fail 'This command takes no arguments. Use --help for usage.'
+
+for tool in git gh jq age age-keygen python3 timeout; do
+    command -v "$tool" >/dev/null || fail "Required tool missing: $tool"
+done
+
+device_cli=${PYMOBILEDEVICE3_BIN:-pymobiledevice3}
+if [[ -z ${PYMOBILEDEVICE3_BIN:-} ]] && ! command -v "$device_cli" >/dev/null; then
+    device_cli="${XDG_BIN_HOME:-$HOME/.local/bin}/pymobiledevice3"
+fi
+command -v "$device_cli" >/dev/null || fail 'Install pymobiledevice3 or set PYMOBILEDEVICE3_BIN to its executable.'
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+current_branch=$(git symbolic-ref --quiet --short HEAD) || fail "Check out $branch first."
+[[ $current_branch == "$branch" ]] || fail "Check out $branch first."
+[[ -z $(git status --porcelain) ]] || fail 'Commit or set aside local changes before building.'
+sha=$(git rev-parse --verify HEAD)
+git cat-file -e "$sha:.github/workflows/$workflow" 2>/dev/null || fail "This commit does not contain $workflow."
+
+origin=$(git remote get-url --push --all origin 2>/dev/null) || fail 'The origin remote is missing.'
+case "$origin" in
+    "https://github.com/$repo"|"https://github.com/$repo.git"|"git@github.com:$repo"|"git@github.com:$repo.git"|"ssh://git@github.com/$repo"|"ssh://git@github.com/$repo.git") ;;
+    *) fail "The origin push URL must point to github.com/$repo." ;;
+esac
+gh auth status --hostname github.com >/dev/null 2>&1 || fail 'Sign in to GitHub with gh auth login.'
+
+# Use the local USB service even if the user's CLI defaults to wireless pairing or a tunnel.
+unset PYMOBILEDEVICE3_UDID PYMOBILEDEVICE3_TUNNEL PYMOBILEDEVICE3_USERSPACE PYMOBILEDEVICE3_NATIVE
+unset PYMOBILEDEVICE3_REMOTEPAIRING PYMOBILEDEVICE3_REMOTEPAIRING_HOST PYMOBILEDEVICE3_FORCE_TUNNEL
+unset PYMOBILEDEVICE3_USBMUX USBMUXD_SOCKET_ADDRESS
+usb_device() {
+    timeout 10s "$device_cli" usbmux list --usb --simple 2>/dev/null |
+        jq -er 'select(type == "array" and length == 1) | .[0] | select(type == "string" and length > 0)'
+}
+device=$(usb_device) || fail 'Connect exactly one iPhone over USB and make sure usbmuxd is running.'
+
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/ray-install.XXXXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+identity="$scratch/identity"
+if ! age-keygen -pq=false -o "$identity" >/dev/null 2>&1; then
+    # Older age versions already generate the X25519 format expected by the runner.
+    age-keygen -o "$identity" >/dev/null 2>&1 || fail 'Could not create an ephemeral age identity.'
+fi
+recipient=$(age-keygen -y "$identity") || fail 'Could not read the public age recipient.'
+[[ $recipient =~ ^age1[0-9a-z]{58}$ ]] || fail 'age-keygen did not generate the required X25519 recipient.'
+
+git push origin "$sha:refs/heads/$branch" || fail "Could not push $branch. Check its remote history and your access."
+run_id=$(gh api --hostname github.com --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+    "repos/$repo/actions/workflows/$workflow/dispatches" \
+    -f "ref=$branch" -f "inputs[age_recipient]=$recipient" --jq '.workflow_run_id') ||
+    fail "Could not start $workflow. Check your Actions access and that the workflow exists on the default branch."
+[[ $run_id =~ ^[0-9]+$ ]] || fail 'GitHub did not return the exact run ID.'
+
+run_url="https://github.com/$repo/actions/runs/$run_id"
+printf 'ray: waiting for %s\n' "$run_url"
+run_path="repos/$repo/actions/runs/$run_id"
+run=$(gh api --hostname github.com "$run_path" 2>/dev/null || true)
+for attempt in {1..5}; do
+    [[ -z $run ]] || break
+    sleep 2
+    run=$(gh api --hostname github.com "$run_path" 2>/dev/null || true)
+done
+jq -e --arg sha "$sha" --arg branch "$branch" --arg workflow ".github/workflows/$workflow" \
+    '.event == "workflow_dispatch" and .head_branch == $branch and .head_sha == $sha and
+        (.path | split("@")[0]) == $workflow' <<< "$run" >/dev/null ||
+    fail "GitHub did not confirm the requested workflow, branch and commit for $run_url."
+
+timeout 45m gh run watch "$run_id" --repo "github.com/$repo" --exit-status --interval 6 ||
+    fail "The build failed or the 45-minute wait expired. See $run_url."
+
+gh run download "$run_id" --repo "github.com/$repo" --name ray-device --dir "$scratch/artifact" ||
+    fail "Could not download the encrypted artifact from $run_url."
+ciphertext="$scratch/artifact/ray-device.ipa.age"
+[[ -f $ciphertext && ! -L $ciphertext ]] || fail 'The artifact does not contain ray-device.ipa.age.'
+ipa="$scratch/ray-device.ipa"
+age --decrypt --identity "$identity" --output "$ipa" "$ciphertext" 2>/dev/null ||
+    fail 'The artifact could not be decrypted with this run’s age identity.'
+
+expected=$(python3 - "$ipa" "$bundle_id" <<'PY'
+import json
+import plistlib
+import re
+import sys
+import zipfile
+
+path, bundle_id = sys.argv[1:]
+keys = ('CFBundleIdentifier', 'CFBundleShortVersionString', 'CFBundleVersion')
+try:
+    with zipfile.ZipFile(path) as archive:
+        (info_path,) = [name for name in archive.namelist() if re.fullmatch(r'Payload/[^/]+\.app/Info\.plist', name)]
+        info = plistlib.loads(archive.read(info_path))
+    metadata = {key: info[key] for key in keys}
+except (OSError, ValueError, zipfile.BadZipFile, plistlib.InvalidFileException, KeyError):
+    sys.exit(1)
+if metadata['CFBundleIdentifier'] != bundle_id or any(not isinstance(value, str) or not value for value in metadata.values()):
+    sys.exit(1)
+print(json.dumps(metadata))
+PY
+) || fail "The IPA does not contain the expected $bundle_id app and build metadata."
+
+current_device=$(usb_device) || fail 'Reconnect exactly one iPhone over USB.'
+[[ $current_device == "$device" ]] || fail 'Reconnect the same iPhone that was connected before the build.'
+export PYMOBILEDEVICE3_UDID="$device"
+if ! timeout 120s "$device_cli" apps install "$ipa" >/dev/null 2>&1; then
+    fail 'USB installation failed. Unlock the iPhone, verify it trusts this computer and check the device provisioning profile.'
+fi
+
+for attempt in {1..5}; do
+    installed=$(timeout 10s "$device_cli" apps query "$bundle_id" 2>/dev/null || true)
+    if jq -e --arg bundle "$bundle_id" --argjson expected "$expected" \
+        '.[$bundle] | {CFBundleIdentifier, CFBundleShortVersionString, CFBundleVersion} == $expected' \
+        <<< "$installed" >/dev/null; then
+        version=$(jq -r '.CFBundleShortVersionString + " (" + .CFBundleVersion + ")"' <<< "$expected")
+        printf 'ray: installed and verified %s %s\n' "$bundle_id" "$version"
+        exit 0
+    fi
+    sleep 2
+done
+fail "The iPhone did not report the expected $bundle_id build after installation."

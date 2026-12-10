@@ -4,6 +4,16 @@ ray ist eine native iPhone-App zur Lichtsteuerung. Sie verbindet sich im Heimnet
 
 Die Navigation nutzt native SwiftUI-Komponenten und übernimmt unter iOS 26 oder neuer das Liquid-Glass-Erscheinungsbild des Systems. [Apples Leitfaden zu Liquid Glass](https://developer.apple.com/documentation/technologyoverviews/adopting-liquid-glass)
 
+## Entwicklung unter Linux
+
+Im Branch `ray-testflight` baut und signiert GitHub Actions den aktuellen Commit. Das lokale Skript lädt das verschlüsselte Paket herunter, installiert es per USB und prüft die installierte Version. Verbinde dazu das entsperrte iPhone mit dem Rechner.
+
+```bash
+./scripts/install-device-build
+```
+
+Auf Linux braucht das Skript Bash, `git`, ein angemeldetes `gh`, `jq`, `age` mit `age-keygen`, Python 3 und `pymobiledevice3`. Das iPhone muss im Apple-Developer-Team registriert und im Ad-Hoc-Profil des GitHub-Environments `device-build` enthalten sein. [Apple zur Ad-Hoc-Signierung](https://developer.apple.com/help/account/provisioning-profiles/create-an-ad-hoc-provisioning-profile)
+
 ## Auf dem iPhone testen
 
 Du brauchst ein iPhone mit iOS 17 oder neuer, einen Mac oder Windows-PC und einen Apple Account. Ein kostenloser Apple Account genügt. GitHub Actions baut eine unsignierte IPA, die du vor der Installation mit deinem Apple Account signierst.
