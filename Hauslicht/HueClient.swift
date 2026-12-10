@@ -13,6 +13,16 @@ struct HueScene: Identifiable, Equatable, Sendable {
     let name: String
     let groupName: String?
     let isSmart: Bool
+    let appData: String?
+    let groupID: String?
+    let targetLightIDs: Set<String>?
+}
+
+struct HueSceneGroup: Sendable {
+    let id: String
+    let name: String?
+    let type: String
+    let lightIDs: Set<String>
 }
 
 struct HueDevice: Identifiable, Equatable, Sendable {
@@ -52,13 +62,17 @@ struct HueSnapshot: Sendable {
     let lights: [Light]
     let scenes: [HueScene]
     let devices: [HueDevice]
+    let groups: [HueSceneGroup]
 }
 
 struct HueClient: Sendable {
+    private let sessions = BridgeSessions()
+
     func pair(host input: String) async throws -> HueConnection {
         let host = try Self.localHost(from: input)
         let body = try JSONEncoder().encode(PairRequest(devicetype: "hauslicht#iphone"))
-        let (data, certificateDigest) = try await request(.post, host: host, path: ["api"], body: body)
+        let pairing = BridgeSession(host: host, certificateDigest: nil)
+        let (data, certificateDigest) = try await request(.post, using: pairing, path: ["api"], body: body)
         let response = try JSONDecoder().decode([PairResponse].self, from: data)
 
         if response.contains(where: { $0.error?.type == 101 }) {
@@ -88,13 +102,7 @@ struct HueClient: Sendable {
 
     func apply(_ target: HueSceneTarget, at connection: HueConnection) async throws {
         guard target.isValid else { throw HueError.invalidSceneTarget }
-        let action = LightAction(
-            on: target.on.map { .init(on: $0) },
-            dimming: target.brightness.map { .init(brightness: $0) },
-            colorTemperature: target.colorTemperature.map { .init(mirek: $0) },
-            color: target.xy.map { .init(xy: $0) }
-        )
-        try await updateLight(id: target.lightID, with: action, at: connection)
+        try await updateLight(id: target.lightID, with: .init(target: target), at: connection)
     }
 
     private func updateLight(id: String, with action: LightAction, at connection: HueConnection) async throws {
@@ -113,6 +121,53 @@ struct HueClient: Sendable {
         )
     }
 
+    func createSceneZone(name: String, lightIDs: Set<String>, at connection: HueConnection) async throws -> HueSceneGroup {
+        guard !lightIDs.isEmpty, lightIDs.allSatisfy({ UUID(uuidString: $0) != nil }) else {
+            throw HueError.invalidResource
+        }
+        let body = ZoneDefinition(
+            metadata: .init(name: String(name.prefix(32)), archetype: "other"),
+            children: lightIDs.sorted().map { .init(rid: $0.lowercased(), rtype: "light") }
+        )
+        let result: [ResourceReference] = try await clip(
+            .post, at: connection, path: ["zone"], body: try JSONEncoder().encode(body)
+        )
+        guard let zone = result.first(where: { $0.rtype == "zone" }), UUID(uuidString: zone.rid) != nil else {
+            throw HueError.invalidResponse
+        }
+        return HueSceneGroup(id: zone.rid, name: body.metadata.name, type: zone.rtype, lightIDs: Set(body.children.map(\.rid)))
+    }
+
+    func createScene(name: String, appData: String, group: HueSceneGroup, targets: [HueSceneTarget],
+                     at connection: HueConnection) async throws -> String {
+        let targetIDs = Set(targets.map { $0.lightID.lowercased() })
+        guard !targets.isEmpty, targets.allSatisfy(\.isValid), targets.count == targetIDs.count,
+              targetIDs == group.lightIDs else { throw HueError.invalidSceneTarget }
+        guard UUID(uuidString: group.id) != nil, group.type == "room" || group.type == "zone",
+              (1...16).contains(appData.utf8.count) else {
+            throw HueError.invalidResource
+        }
+        let body = SceneDefinition(
+            metadata: .init(name: String(name.prefix(32)), appdata: appData),
+            group: .init(rid: group.id, rtype: group.type),
+            actions: targets.map { target in
+                .init(target: .init(rid: target.lightID.lowercased(), rtype: "light"), action: .init(target: target))
+            }
+        )
+        let result: [ResourceReference] = try await clip(
+            .post, at: connection, path: ["scene"], body: try JSONEncoder().encode(body)
+        )
+        guard let scene = result.first(where: { $0.rtype == "scene" }), UUID(uuidString: scene.rid) != nil else {
+            throw HueError.invalidResponse
+        }
+        return scene.rid
+    }
+
+    func deleteScene(id: String, at connection: HueConnection) async throws {
+        guard UUID(uuidString: id) != nil else { throw HueError.invalidResource }
+        let _: [ResourceReference] = try await clip(.delete, at: connection, path: ["scene", id])
+    }
+
     private func clip<Value: Decodable>(
         _ method: Method, at connection: HueConnection, path: [String] = [], body: Data? = nil
     ) async throws -> [Value] {
@@ -120,9 +175,10 @@ struct HueClient: Sendable {
         guard Self.isValidKey(connection.applicationKey) else { throw HueError.authorization }
         guard connection.certificateDigest.count == 32 else { throw HueError.certificateMismatch }
 
+        let session = await sessions.pinnedSession(host: host, certificateDigest: connection.certificateDigest)
         let (data, _) = try await request(
-            method, host: host, path: ["clip", "v2", "resource"] + path,
-            body: body, key: connection.applicationKey, certificateDigest: connection.certificateDigest
+            method, using: session, path: ["clip", "v2", "resource"] + path,
+            body: body, key: connection.applicationKey
         )
         let response = try JSONDecoder().decode(CLIPResponse<Value>.self, from: data)
         guard response.errors.isEmpty else { throw HueError.requestRejected }
@@ -131,12 +187,12 @@ struct HueClient: Sendable {
     }
 
     private func request(
-        _ method: Method, host: String, path: [String], body: Data? = nil,
-        key: String? = nil, certificateDigest: Data? = nil
+        _ method: Method, using bridge: BridgeSession, path: [String], body: Data? = nil,
+        key: String? = nil
     ) async throws -> (Data, Data?) {
         var address = URLComponents()
         address.scheme = "https"
-        address.host = host
+        address.host = bridge.host
         address.path = "/" + path.joined(separator: "/")
         guard let url = address.url else { throw HueError.invalidAddress }
 
@@ -151,30 +207,21 @@ struct HueClient: Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
 
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 8
-        configuration.timeoutIntervalForResource = 15
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.httpShouldSetCookies = false
-        configuration.urlCredentialStorage = nil
-        let delegate = BridgeDelegate(host: host, expectedDigest: certificateDigest)
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
-
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            (data, response) = try await bridge.session.data(for: request)
         } catch {
-            if delegate.rejectedCertificate { throw HueError.certificateMismatch }
+            if bridge.delegate.rejectedCertificate { throw HueError.certificateMismatch }
             if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
             throw HueError.unreachable
         }
 
+        guard !bridge.delegate.rejectedCertificate else { throw HueError.certificateMismatch }
         guard let http = response as? HTTPURLResponse else { throw HueError.invalidResponse }
         switch http.statusCode {
         case 200...299:
-            return (data, delegate.observedDigest)
+            return (data, bridge.delegate.observedDigest)
         case 401, 403:
             throw HueError.authorization
         case 404:
@@ -228,6 +275,7 @@ struct HueClient: Sendable {
         case get = "GET"
         case post = "POST"
         case put = "PUT"
+        case delete = "DELETE"
     }
 
     private struct PairRequest: Encodable {
@@ -257,6 +305,23 @@ struct HueClient: Sendable {
         let colorTemperature: ColorTemperature?
         let color: Color?
 
+        init(on: Power?, dimming: Dimming?, colorTemperature: ColorTemperature?, color: Color?) {
+            self.on = on
+            self.dimming = dimming
+            self.colorTemperature = colorTemperature
+            self.color = color
+        }
+
+        init(target: HueSceneTarget) {
+            let brightness = target.on == false && target.brightness == 0 ? nil : target.brightness
+            self.init(
+                on: target.on.map { .init(on: $0) },
+                dimming: brightness.map { .init(brightness: $0) },
+                colorTemperature: target.colorTemperature.map { .init(mirek: $0) },
+                color: target.xy.map { .init(xy: $0) }
+            )
+        }
+
         enum CodingKeys: String, CodingKey {
             case on, dimming, color
             case colorTemperature = "color_temperature"
@@ -267,10 +332,38 @@ struct HueClient: Sendable {
         struct Recall: Encodable { let action: String }
         let recall: Recall
     }
+
+    private struct ZoneDefinition: Encodable {
+        struct Metadata: Encodable {
+            let name: String
+            let archetype: String
+        }
+
+        let type = "zone"
+        let metadata: Metadata
+        let children: [ResourceReference]
+    }
+
+    private struct SceneDefinition: Encodable {
+        struct Metadata: Encodable {
+            let name: String
+            let appdata: String
+        }
+
+        struct Action: Encodable {
+            let target: ResourceReference
+            let action: LightAction
+        }
+
+        let type = "scene"
+        let metadata: Metadata
+        let group: ResourceReference
+        let actions: [Action]
+    }
 }
 
 private extension HueClient {
-    struct ResourceReference: Decodable {
+    struct ResourceReference: Codable {
         let rid: String
         let rtype: String
     }
@@ -281,7 +374,11 @@ private extension HueClient {
         ]
         private static let ownedTypes: Set<String> = ["light", "grouped_light", "zigbee_connectivity"]
 
-        struct Metadata: Decodable { let name: String? }
+        struct Metadata: Decodable {
+            let name: String?
+            let appdata: String?
+        }
+        struct SceneActionTarget: Decodable { let target: ResourceReference }
         struct Power: Decodable { let on: Bool }
         struct Dimming: Decodable { let brightness: Double? }
         struct ColorTemperature: Decodable {
@@ -309,6 +406,7 @@ private extension HueClient {
         let metadata: Metadata?
         let owner: ResourceReference?
         let group: ResourceReference?
+        let actions: [SceneActionTarget]?
         let services: [ResourceReference]?
         let children: [ResourceReference]?
         let on: Power?
@@ -327,7 +425,7 @@ private extension HueClient {
         }
 
         enum CodingKeys: String, CodingKey {
-            case id, type, metadata, owner, group, services, children, on, dimming, color, status
+            case id, type, metadata, owner, group, actions, services, children, on, dimming, color, status
             case legacyID = "id_v1"
             case colorTemperature = "color_temperature"
             case productData = "product_data"
@@ -342,8 +440,11 @@ private extension HueClient {
             owner = Self.ownedTypes.contains(type) ? try values.decodeIfPresent(ResourceReference.self, forKey: .owner) : nil
             group = type == "scene" || type == "smart_scene"
                 ? try values.decodeIfPresent(ResourceReference.self, forKey: .group) : nil
-            services = type == "device" ? try values.decodeIfPresent([ResourceReference].self, forKey: .services) : nil
-            children = type == "room" ? try values.decodeIfPresent([ResourceReference].self, forKey: .children) : nil
+            actions = type == "scene" ? try values.decodeIfPresent([SceneActionTarget].self, forKey: .actions) : nil
+            services = ["device", "room", "zone"].contains(type)
+                ? try values.decodeIfPresent([ResourceReference].self, forKey: .services) : nil
+            children = type == "room" || type == "zone"
+                ? try values.decodeIfPresent([ResourceReference].self, forKey: .children) : nil
             on = type == "light" ? try values.decodeIfPresent(Power.self, forKey: .on) : nil
             dimming = type == "light" ? try values.decodeIfPresent(Dimming.self, forKey: .dimming) : nil
             colorTemperature = type == "light"
@@ -366,6 +467,7 @@ private extension HueClient {
         }, uniquingKeysWith: { first, _ in first })
         let lightResources = resources.filter { $0.type == "light" }
         let lightOwners = Set(lightResources.compactMap(\.owner?.rid))
+        let lightIDsByOwner = Dictionary(grouping: lightResources, by: { $0.owner?.rid }).mapValues { $0.map(\.id) }
         var roomNamesByDevice: [String: String] = [:]
         for room in resources where room.type == "room" {
             guard let name = room.name else { continue }
@@ -398,9 +500,30 @@ private extension HueClient {
         let scenes = resources.filter { $0.type == "scene" || $0.type == "smart_scene" }.map { resource in
             let group = resource.group.flatMap { byID[$0.rid] }
             let groupName = group?.name ?? group?.owner.flatMap { byID[$0.rid]?.name }
+            let targetLightIDs = resource.actions.map { actions in
+                Set(actions.map(\.target).filter { $0.rtype == "light" }.map { $0.rid.lowercased() })
+            }
             return HueScene(id: resource.id, name: resource.name ?? "Hue-Szene",
-                            groupName: groupName, isSmart: resource.type == "smart_scene")
+                            groupName: groupName, isSmart: resource.type == "smart_scene", appData: resource.metadata?.appdata,
+                            groupID: resource.group?.rid, targetLightIDs: targetLightIDs)
         }.sorted { namesInOrder($0.name, $0.id, $1.name, $1.id) }
+
+        let groups = resources.filter { $0.type == "room" || $0.type == "zone" }.map { resource in
+            let references = (resource.children ?? []) + (resource.services ?? [])
+            let members = references.flatMap { reference -> [String] in
+                switch reference.rtype {
+                case "light":
+                    return [reference.rid]
+                case "device":
+                    let deviceServices = byID[reference.rid]?.services ?? []
+                    return (lightIDsByOwner[reference.rid] ?? []) + deviceServices.filter { $0.rtype == "light" }.map(\.rid)
+                default:
+                    return []
+                }
+            }
+            return HueSceneGroup(id: resource.id, name: resource.name, type: resource.type,
+                                 lightIDs: Set(members.map { $0.lowercased() }))
+        }
 
         let devices = resources.filter { $0.type == "device" && !lightOwners.contains($0.id) }.compactMap { resource -> HueDevice? in
             let services = Set(resource.services?.map(\.rtype) ?? [])
@@ -410,7 +533,7 @@ private extension HueClient {
                              model: model, kind: deviceKind(services))
         }.sorted { namesInOrder($0.name, $0.id, $1.name, $1.id) }
 
-        return HueSnapshot(lights: lights, scenes: scenes, devices: devices)
+        return HueSnapshot(lights: lights, scenes: scenes, devices: devices, groups: groups)
     }
 
     static func namesInOrder(_ lhsName: String, _ lhsID: String, _ rhsName: String, _ rhsID: String) -> Bool {
@@ -426,6 +549,47 @@ private extension HueClient {
         if services.contains("light_level") { return "Lichtsensor" }
         if services.contains("temperature") { return "Temperatursensor" }
         return nil
+    }
+}
+
+private actor BridgeSessions {
+    private var current: BridgeSession?
+
+    func pinnedSession(host: String, certificateDigest: Data) -> BridgeSession {
+        if let current, current.host == host, current.certificateDigest == certificateDigest,
+           !current.delegate.rejectedCertificate {
+            return current
+        }
+
+        let session = BridgeSession(host: host, certificateDigest: certificateDigest)
+        current = session
+        return session
+    }
+}
+
+private final class BridgeSession: Sendable {
+    let host: String
+    let certificateDigest: Data?
+    let delegate: BridgeDelegate
+    let session: URLSession
+
+    init(host: String, certificateDigest: Data?) {
+        self.host = host
+        self.certificateDigest = certificateDigest
+        let delegate = BridgeDelegate(host: host, expectedDigest: certificateDigest)
+        self.delegate = delegate
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 15
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
     }
 }
 
@@ -490,7 +654,7 @@ private final class BridgeDelegate: NSObject, URLSessionTaskDelegate, @unchecked
     }
 }
 
-private enum HueError: LocalizedError {
+enum HueError: LocalizedError {
     case invalidAddress, linkButtonRequired, pairingRejected, certificateMismatch, unreachable
     case authorization, unsupportedBridge, requestRejected, invalidResponse, invalidResource
     case invalidSceneTarget
