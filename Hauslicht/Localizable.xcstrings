@@ -11,12 +11,32 @@
         }
       }
     },
+    "Hue accepted the all-off command.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hue hat den Ausschaltbefehl angenommen."
+          }
+        }
+      }
+    },
     "I couldn't reach the Hue Bridge. Check your Wi-Fi connection.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
             "value": "Die Hue Bridge ist nicht erreichbar. Prüfe dein WLAN."
+          }
+        }
+      }
+    },
+    "I couldn't send the command. Check the connection in ray.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Befehl konnte nicht gesendet werden. Prüfe die Verbindung in ray."
           }
         }
       }
@@ -81,16 +101,6 @@
         }
       }
     },
-    "The scene couldn't be started. Check the connection in ray.": {
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Die Szene konnte nicht gestartet werden. Prüfe die Verbindung in ray."
-          }
-        }
-      }
-    },
     "The scene didn't reach all of its lights.": {
       "localizations": {
         "de": {
@@ -107,6 +117,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Diese Szene ist in ray nicht mehr gespeichert."
+          }
+        }
+      }
+    },
+    "Turn Off All Lights": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alle Lampen ausschalten"
+          }
+        }
+      }
+    },
+    "Turn off all lights connected to your Hue Bridge.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schalte alle mit deiner Hue Bridge verbundenen Lampen aus."
           }
         }
       }

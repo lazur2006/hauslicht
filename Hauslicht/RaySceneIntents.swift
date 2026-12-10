@@ -56,27 +56,49 @@ struct StartRaySceneIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        do {
+        try await runHueIntent {
             try await LightStore.shared.activateOwnScene(id: scene.id)
-        } catch OwnSceneError.sceneMissing {
-            throw RaySceneIntentError.sceneMissing
-        } catch OwnSceneError.bridgeRequired, HueError.authorization, HueError.certificateMismatch {
-            throw RaySceneIntentError.bridgeRequired
-        } catch OwnSceneError.busy {
-            throw RaySceneIntentError.busy
-        } catch HueError.unreachable {
-            throw RaySceneIntentError.unreachable
-        } catch OwnSceneError.unavailableTargets(_, _), OwnSceneError.activationFailed(_, _) {
-            throw RaySceneIntentError.unavailableLights
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw RaySceneIntentError.failed
         }
-
-        Logger(subsystem: "afterglow.ray", category: "Siri").notice("Ray scene intent acknowledged by Hue")
         return .result(dialog: "Started \(scene.name).")
     }
+}
+
+struct TurnOffRayLightsIntent: AppIntent {
+    static let title: LocalizedStringResource = "Turn Off All Lights"
+    static let description = IntentDescription("Turn off all lights connected to your Hue Bridge.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+
+    @available(iOS 26.0, *)
+    static let supportedModes: IntentModes = .background
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        try await runHueIntent {
+            try await LightStore.shared.turnOffAllLights()
+        }
+        return .result(dialog: "Hue accepted the all-off command.")
+    }
+}
+
+private func runHueIntent(_ action: () async throws -> Void) async throws {
+    do {
+        try await action()
+    } catch OwnSceneError.sceneMissing {
+        throw RaySceneIntentError.sceneMissing
+    } catch OwnSceneError.bridgeRequired, HueError.authorization, HueError.certificateMismatch {
+        throw RaySceneIntentError.bridgeRequired
+    } catch OwnSceneError.busy {
+        throw RaySceneIntentError.busy
+    } catch HueError.unreachable {
+        throw RaySceneIntentError.unreachable
+    } catch OwnSceneError.unavailableTargets(_, _), OwnSceneError.activationFailed(_, _) {
+        throw RaySceneIntentError.unavailableLights
+    } catch is CancellationError {
+        throw CancellationError()
+    } catch {
+        throw RaySceneIntentError.failed
+    }
+
+    Logger(subsystem: "afterglow.ray", category: "Siri").notice("Ray Siri action acknowledged by Hue")
 }
 
 struct RayAppShortcuts: AppShortcutsProvider {
@@ -94,6 +116,15 @@ struct RayAppShortcuts: AppShortcutsProvider {
             shortTitle: "Start Scene",
             systemImageName: "sparkles"
         )
+        AppShortcut(
+            intent: TurnOffRayLightsIntent(),
+            phrases: [
+                "Turn off all lights with \(.applicationName)",
+                "Turn off all lights in \(.applicationName)"
+            ],
+            shortTitle: "Turn Off All Lights",
+            systemImageName: "lightbulb.slash"
+        )
     }
 }
 
@@ -107,7 +138,7 @@ private enum RaySceneIntentError: Error, CustomLocalizedStringResourceConvertibl
         case .busy: "Another Hue action is in progress. Try again in a moment."
         case .unreachable: "I couldn't reach the Hue Bridge. Check your Wi-Fi connection."
         case .unavailableLights: "The scene didn't reach all of its lights."
-        case .failed: "The scene couldn't be started. Check the connection in ray."
+        case .failed: "I couldn't send the command. Check the connection in ray."
         }
     }
 }

@@ -4,3 +4,5 @@
 "${scene} in ${applicationName}" = "${scene} in ${applicationName}";
 "Start ${scene} with ${applicationName}" = "Starte ${scene} mit ${applicationName}";
 "Start a scene with ${applicationName}" = "Starte eine Szene mit ${applicationName}";
+"Turn off all lights with ${applicationName}" = "Schalte alle Lampen mit ${applicationName} aus";
+"Turn off all lights in ${applicationName}" = "Schalte alle Lampen in ${applicationName} aus";

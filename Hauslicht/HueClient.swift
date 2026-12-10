@@ -100,6 +100,22 @@ struct HueClient: Sendable {
         try await updateLight(id: id, with: action, at: connection)
     }
 
+    func turnOffAllLights(at connection: HueConnection) async throws {
+        let homes: [Resource] = try await clip(.get, at: connection, path: ["bridge_home"])
+        let groups = Set(homes.flatMap { $0.services ?? [] }
+            .filter { $0.rtype == "grouped_light" }.map(\.rid))
+        guard groups.count == 1, let id = groups.first, UUID(uuidString: id) != nil else {
+            throw HueError.invalidResource
+        }
+        let action = LightAction(on: .init(on: false), dimming: nil, colorTemperature: nil, color: nil)
+        let result: [ResourceReference] = try await clip(
+            .put, at: connection, path: ["grouped_light", id], body: try JSONEncoder().encode(action)
+        )
+        guard result.contains(where: { $0.rtype == "grouped_light" && $0.rid.lowercased() == id.lowercased() }) else {
+            throw HueError.invalidResponse
+        }
+    }
+
     func apply(_ target: HueSceneTarget, at connection: HueConnection) async throws {
         guard target.isValid else { throw HueError.invalidSceneTarget }
         try await updateLight(id: target.lightID, with: .init(target: target), at: connection)
@@ -441,7 +457,7 @@ private extension HueClient {
             group = type == "scene" || type == "smart_scene"
                 ? try values.decodeIfPresent(ResourceReference.self, forKey: .group) : nil
             actions = type == "scene" ? try values.decodeIfPresent([SceneActionTarget].self, forKey: .actions) : nil
-            services = ["device", "room", "zone"].contains(type)
+            services = ["device", "room", "zone", "bridge_home"].contains(type)
                 ? try values.decodeIfPresent([ResourceReference].self, forKey: .services) : nil
             children = type == "room" || type == "zone"
                 ? try values.decodeIfPresent([ResourceReference].self, forKey: .children) : nil

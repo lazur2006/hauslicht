@@ -293,6 +293,24 @@ final class LightStore: ObservableObject {
         await update(light.id, on: on, brightness: nil)
     }
 
+    func turnOffAllLights() async throws {
+        guard let connection else { throw OwnSceneError.bridgeRequired }
+        guard isIdle else { throw OwnSceneError.busy }
+        try Task.checkCancellation()
+        let currentID = connectionID
+        startLightCommand()
+        isLoading = true
+        clearError()
+        defer { finishLoading(for: currentID) }
+
+        try await hueClient.turnOffAllLights(at: connection)
+        try Task.checkCancellation()
+        for index in lights.indices where lights[index].isAvailable {
+            applyPower(at: index, on: false, brightness: nil)
+        }
+        refreshStatusAfterRecall(at: connection)
+    }
+
     func setBrightness(_ light: Light, percent: Int) async {
         let brightness = min(100, max(0, percent))
         await update(light.id, on: brightness > 0, brightness: brightness)
